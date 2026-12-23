@@ -1,105 +1,38 @@
-# 🔧 Controle de Ferramentas
+# Central de Ferramentaria
 
-Sistema web simples e completo para controlar um estoque pequeno de ferramentas:
-entrada, saída/retirada, devolução e ajuste de contagem, com **login individual
-para cada pessoa da equipe** e **níveis de acesso**. Funciona no celular e no
-computador, sem etapa de build.
+Aplicativo Node.js 22 + Express 5 + SQLite (`node:sqlite`), com interface HTML/CSS/JS.
 
-## O que ele faz
+## Funções
+- Login individual com perfis **Administrador**, **Operador/Atendente** e **Consulta/Solicitante**.
+- Cadastro de ferramentas, fotos, entrada, saída, devolução, ajustes, relatórios CSV e dashboard.
+- Solicitação de ferramenta por usuário autenticado. Status: pendente > aceita > entregue > devolvida, ou recusada/cancelada. Atendimento registra o responsável. A baixa ocorre apenas na entrega; devolução restaura o saldo.
+- Checklist de localização com responsável, local esperado, local observado, resultado (conforme, local incorreto, não encontrada, danificada ou não verificada), observação, data e encerramento. Exibe separadamente empréstimos de solicitações.
 
-- **Dashboard ilustrado:** totais, itens em estoque baixo/zerado, movimentações
-  recentes, gráfico de entradas x saídas (14 dias) e estoque por categoria.
-- **Itens:** cadastro com nome, código, categoria, quantidade, estoque mínimo,
-  localização, descrição e **foto**. Busca por nome/código/categoria/local e
-  filtro por disponibilidade (com estoque / baixo / zerado).
-- **Movimentações:** entrada, saída (com nome de quem retirou), devolução e
-  ajuste de contagem, sempre com responsável, data/hora e observação.
-  **Saída maior que o estoque é bloqueada.**
-- **Relatórios:** filtro por período, tipo, item, responsável e texto, com
-  resumo e **exportação em CSV** (abre no Excel).
-- **Usuários e níveis de acesso** (permissões aplicadas no servidor):
-  | Nível | Pode |
-  |---|---|
-  | **Administrador** | tudo, inclusive gerenciar usuários e excluir itens |
-  | **Operador** | cadastrar/editar itens e registrar movimentações |
-  | **Consulta** | só visualizar estoque, dashboard e relatórios |
-- Senhas guardadas com hash seguro (scrypt), sessão por cookie protegido,
-  fotos visíveis só para quem está logado.
+## Publicação no Render
+1. Descompacte e envie **o conteúdo da pasta** para a raiz de um repositório GitHub. Confirme `package.json`, `package-lock.json`, `src/server.js`, `public/index.html`, `public/app.js`, `public/style.css` e `render.yaml`.
+2. Render > **New > Blueprint**, selecione o repositório. O Blueprint usa Node 22, `npm ci`, `npm start` e `/health`.
+3. Defina a variável secreta `ADMIN_PASSWORD` (mínimo recomendado: 12 caracteres) quando o Render solicitar. `ADMIN_LOGIN` é `admin` por padrão. Não coloque a senha no GitHub.
+4. Faça login e cadastre as ferramentas e usuários. O banco começa vazio (exceto o administrador).
 
-## Como rodar no seu computador (teste)
+## Dados e persistência
+**Importante:** no Render Free o armazenamento local é efêmero. O SQLite (`data/controle.db`) e as fotos (`uploads/`) podem ser perdidos em reinicializações/deploys. Para uso real com a equipe, use armazenamento persistente compatível ou migre para PostgreSQL e armazenamento de objetos. Não cadastre dados reais até que persistência, segurança, privacidade e backup sejam aprovados pelo TI.
 
-Pré-requisito: **Node.js 22.5 ou mais novo** (o banco SQLite já vem embutido).
+## Teste local
+`npm ci` e `npm start`; acesse `http://localhost:3000`.
+Defina `ADMIN_PASSWORD` antes da primeira execução; caso contrário, a senha temporária é exibida no terminal apenas no primeiro uso.
 
-```bash
-cd controle-ferramentas
-npm install
-ADMIN_PASSWORD="uma-senha-forte-sua" npm start
-```
+## Notas
+- O perfil `consulta` pode consultar e solicitar; `operador` atende solicitações e confere localização; `admin` gerencia usuários.
+- Solicitações e devoluções devem passar pelo módulo de solicitações para manter a rastreabilidade. O módulo legado de movimentações manuais permanece disponível e não vincula retiradas a solicitações.
+- A conferência não ajusta automaticamente o estoque. Divergências exigem avaliação do responsável.
 
-Abra <http://localhost:3000> e entre com login **`admin`** e a senha que você
-definiu. Depois, em **Usuários**, cadastre cada pessoa da equipe com o nível
-dela.
+## Versão 2: permissões e empréstimos
+- Operador e Consulta: pesquisa sem quantidades e solicita com justificativa obrigatória. Não podem atender, editar estoque, ver dashboard, relatórios ou checklist.
+- Administrador: atende, edita estoque, realiza checklist e mantém uma base separada de empréstimos externos (`external_loans`).
+- Alertas administrativos quando o estoque disponível é zero ou há empréstimos registrados. A quantidade física total precisa ser verificada manualmente: o sistema não a deduz sozinho.
+- A base externa registra empréstimos conhecidos e não altera automaticamente o saldo. Evite duplicar registros de empréstimos do módulo de solicitações.
 
-> Se você rodar sem `ADMIN_PASSWORD`, o sistema gera uma senha temporária
-> forte e mostra **uma única vez no terminal** na primeira execução. Anote e
-> troque em “Trocar minha senha”.
 
-O sistema começa **vazio** (sem dados de exemplo): cadastre os itens reais.
+V3: Checklist por Celula. Admin configura celulas e ferramentas; Montador/Consulta registra bipagens. Alertas em Checklist por Celula no perfil admin. Em bancos SQLite anteriores, use perfil Consulta para montadores devido a restricao legada de papeis; novos bancos aceitam Montador.
 
-## Como publicar para a equipe acessar
-
-Qualquer hospedagem que rode Node.js e tenha **disco persistente** serve
-(o banco e as fotos ficam em arquivos). Opções simples:
-
-1. **VPS pequeno** (ex.: Hetzner, DigitalOcean, Contabo — poucos dólares/mês):
-   instale Node, copie a pasta, `npm install`, rode com um gerenciador de
-   processos (`pm2 start src/server.js`) atrás de HTTPS (Caddy ou Nginx +
-   Let's Encrypt). É a opção mais previsível para este sistema.
-2. **Plataformas Node** (Railway, Render, Fly.io): aponte para esta pasta,
-   comando de start `npm start`, e **ative um volume/disco persistente**
-   montado nas pastas `data/` e `uploads/` (ou defina `DATA_DIR`/`UPLOAD_DIR`
-   para o volume). Sem volume, o banco some a cada novo deploy — confira isso
-   antes de usar para valer.
-3. **Computador da empresa ligado** + acesso pela rede local ou VPN
-   (ex.: Tailscale): rode `npm start` e a equipe acessa pelo IP da máquina,
-   ex.: `http://192.168.0.10:3000`. Simples e sem custo mensal.
-
-Em produção, defina as variáveis (veja `.env.example`): `PORT`,
-`ADMIN_LOGIN`, `ADMIN_NAME`, `ADMIN_PASSWORD` (só no primeiro uso) e
-`COOKIE_SECURE=true` quando estiver atrás de HTTPS.
-
-## Backup (importante)
-
-Tudo o que importa são dois lugares:
-
-- `data/controle.db` — banco com usuários, itens e movimentações;
-- `uploads/` — fotos de itens e usuários.
-
-Copie os dois regularmente (ex.: semanalmente para um pen drive/nuvem).
-Para restaurar, pare o servidor, volte os arquivos e ligue de novo.
-
-## Estrutura do projeto
-
-```
-controle-ferramentas/
-├── src/server.js      # servidor: API, login, permissões, regras de estoque
-├── public/            # interface (HTML/CSS/JS, sem build)
-│   ├── index.html
-│   ├── style.css
-│   └── app.js
-├── data/              # banco SQLite (criado ao rodar)
-├── uploads/           # fotos enviadas
-├── .env.example       # variáveis de ambiente de exemplo
-└── ESPECIFICACAO.md   # roteiro do que foi pedido e como foi atendido
-```
-
-Stack: Node.js + Express + Multer (upload) + SQLite embutido do Node
-(`node:sqlite`). Só 2 dependências, nada para compilar.
-
-## Limitações conhecidas / próximos passos possíveis
-
-- Sem recuperação de senha por e-mail: o administrador redefine a senha do
-  usuário em **Usuários → Editar**.
-- Sem leitura de código de barras/QR (dá para adicionar usando o campo código).
-- Um estoque só (sem filiais). Para vários estoques, seria uma evolução.
-- Antes de expor na internet, use HTTPS e senhas fortes para todos.
+V4: cadastro de Montador liberado e migracao automatica de tabela users antiga, preservando registros.

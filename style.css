@@ -1,0 +1,119 @@
+:root{
+  --bg:#f5f6f8;--panel:#fff;--text:#100747;--muted:#5e6475;--line:#e1e3e9;
+  --primary:#100747;--primary-dark:#241667;--ok:#278755;--mint:#7fc99b;--warn:#b7791f;--bad:#c0392b;
+  --radius:14px;--shadow:0 8px 28px rgba(20,40,60,.10);
+}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--text)}
+.hidden{display:none!important}
+.muted{color:var(--muted)}
+.error{color:var(--bad)}
+button{font:inherit;cursor:pointer}
+input,select,textarea{font:inherit;width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:#fff;color:var(--text)}
+label{display:block;font-size:.88rem;font-weight:600;margin:10px 0}
+label input,label select,label textarea{margin-top:5px;font-weight:400}
+.btn{border:1px solid var(--line);background:#fff;border-radius:10px;padding:9px 16px;font-weight:600}
+.btn:hover{border-color:#b9c9d6}
+.btn.primary{background:var(--primary);border-color:var(--primary);color:#fff}
+.btn.primary:hover{background:var(--primary-dark)}
+.btn.danger{background:var(--bad);border-color:var(--bad);color:#fff}
+.btn.ghost{background:transparent;border-color:transparent;color:#dbe7f3;text-align:left}
+.btn.big{width:100%;padding:13px;font-size:1.02rem}
+.btn.small{padding:5px 10px;font-size:.85rem}
+
+/* login */
+.login-screen{min-height:100vh;display:grid;place-items:center;padding:20px;background:linear-gradient(150deg,#100747,#30206c)}
+.login-card{background:#fff;border-radius:20px;box-shadow:var(--shadow);padding:34px 30px;width:min(400px,100%)}
+.login-card h1{margin:6px 0 2px;font-size:1.5rem}
+.login-card .logo{font-size:2.6rem}
+
+/* layout */
+.app{display:flex;min-height:100vh}
+.sidebar{width:238px;flex:0 0 238px;background:#100747;color:#fff;padding:20px 14px;display:flex;flex-direction:column;gap:8px;position:sticky;top:0;height:100vh}
+.brand{font-size:1.25rem;font-weight:800;display:flex;gap:10px;align-items:center;padding:4px 8px 16px;line-height:1.15}
+.sidebar nav{display:flex;flex-direction:column;gap:4px;flex:1}
+.sidebar nav button{background:transparent;border:0;color:#dbe7f3;text-align:left;padding:11px 12px;border-radius:10px;font-weight:600}
+.sidebar nav button:hover{background:rgba(255,255,255,.08)}
+.sidebar nav button.active{background:var(--primary);color:#fff}
+.side-user{display:flex;gap:10px;align-items:center;padding:12px 8px;border-top:1px solid rgba(255,255,255,.15)}
+.side-user small{display:block;color:#b9cfe2;text-transform:capitalize}
+.avatar{width:42px;height:42px;border-radius:50%;object-fit:cover;background:#e6f4ec}
+.main{flex:1;padding:26px;max-width:1280px;margin:0 auto;width:100%}
+.page-head{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:18px}
+.page-head h2{margin:0;font-size:1.55rem}
+
+/* dashboard */
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:14px;margin-bottom:16px}
+.cards.small{grid-template-columns:repeat(auto-fit,minmax(140px,1fr))}
+.stat{background:var(--panel);border-radius:var(--radius);box-shadow:var(--shadow);padding:18px}
+.stat .num{font-size:2rem;font-weight:800;line-height:1}
+.stat .lbl{color:var(--muted);margin-top:6px;font-size:.9rem}
+.stat.warn .num{color:var(--warn)} .stat.bad .num{color:var(--bad)} .stat.ok .num{color:var(--ok)}
+.grid-2{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:16px}
+.panel{background:var(--panel);border-radius:var(--radius);box-shadow:var(--shadow);padding:18px;margin-bottom:16px}
+.panel h3{margin-top:0}
+.bar-row{display:grid;grid-template-columns:130px 1fr 44px;gap:10px;align-items:center;margin:8px 0;font-size:.92rem}
+.bar{height:14px;background:#e8eff5;border-radius:99px;overflow:hidden}
+.bar>i{display:block;height:100%;background:var(--primary);border-radius:99px}
+canvas{width:100%}
+
+/* itens */
+.toolbar{display:flex;gap:10px;margin-bottom:16px}
+.toolbar.wrap{flex-wrap:wrap;align-items:end}
+.toolbar.wrap label{margin:0;min-width:140px;flex:1}
+#item-search{flex:2}
+.items-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:16px}
+.item-card{background:var(--panel);border-radius:var(--radius);box-shadow:var(--shadow);overflow:hidden;display:flex;flex-direction:column}
+.item-card img{width:100%;height:150px;object-fit:cover;background:#e8eff5}
+.item-card .no-photo{height:150px;display:grid;place-items:center;font-size:3rem;background:#e8eff5}
+.item-body{padding:14px;flex:1}
+.item-body h3{margin:0 0 4px}
+.badge{display:inline-block;padding:2px 9px;border-radius:99px;font-size:.78rem;font-weight:700}
+.badge.ok{background:#e2f4ec;color:var(--ok)} .badge.baixo{background:#fdf0d5;color:var(--warn)} .badge.zerado{background:#fbe3e0;color:var(--bad)}
+.qty{font-size:1.7rem;font-weight:800}
+.item-actions{display:flex;gap:8px;padding:0 14px 14px;flex-wrap:wrap}
+
+/* listas/tabelas */
+.row{display:flex;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid var(--line)}
+.row:last-child{border-bottom:0}
+.tag{font-weight:700;font-size:.85rem}
+.tag.entrada,.tag.devolucao{color:var(--ok)} .tag.saida{color:var(--bad)} .tag.ajuste{color:var(--warn)}
+.table-wrap{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:.93rem}
+th,td{text-align:left;padding:9px 8px;border-bottom:1px solid var(--line);vertical-align:middle}
+th{color:var(--muted);font-size:.82rem;text-transform:uppercase;letter-spacing:.03em}
+.quick-actions{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:16px}
+
+/* modal/toast */
+.modal{position:fixed;inset:0;background:rgba(10,25,40,.55);display:grid;place-items:center;padding:16px;z-index:50}
+.modal-card{background:#fff;border-radius:18px;width:min(560px,100%);max-height:92vh;overflow:auto;padding:24px}
+.modal-card h3{margin-top:0;font-size:1.25rem}
+.form-grid{display:grid;grid-template-columns:1fr 1fr;gap:0 14px}
+.form-grid .full{grid-column:1/-1}
+.modal-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:18px;flex-wrap:wrap}
+.photo-preview{width:110px;height:110px;object-fit:cover;border-radius:12px;background:#e8eff5;display:block;margin-top:6px}
+.toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);background:#12283d;color:#fff;padding:13px 20px;border-radius:12px;box-shadow:var(--shadow);z-index:60;max-width:92vw;text-align:center}
+.toast.err{background:var(--bad)}
+
+@media(max-width:820px){
+  .app{flex-direction:column}
+  .sidebar{width:100%;flex:none;height:auto;position:static;padding:14px}
+  .sidebar nav{flex-direction:row;flex-wrap:wrap}
+  .sidebar nav button{flex:1 1 30%;text-align:center;padding:10px 6px;font-size:.9rem}
+  .brand{padding-bottom:8px}
+  .main{padding:16px}
+  .grid-2{grid-template-columns:1fr}
+  .toolbar{flex-direction:column}
+  .form-grid{grid-template-columns:1fr}
+}
+
+/* Identidade visual CAOA Montadora */
+.btn.primary{background:#7fc99b;border-color:#7fc99b;color:#100747}
+.btn.primary:hover{background:#67b887;border-color:#67b887}
+.sidebar nav button.active{background:#7fc99b;color:#100747}
+.sidebar nav button:hover{background:rgba(127,201,155,.16)}
+.brand{color:#fff}.brand::before{content:"";display:inline-block;width:44px;height:36px;background:url('/logo-caoa.png') center/contain no-repeat;background-color:#fff;border-radius:6px;flex-shrink:0}
+.login-card .logo{font-size:0;width:100%;height:92px;background:url('/logo-caoa.png') center/contain no-repeat}
+.login-card h1{color:#100747}.stat.ok .num{color:#278755}
+.bar>i{background:#7fc99b}.tag.entrada,.tag.devolucao{color:#278755}
+input:focus-visible,select:focus-visible,textarea:focus-visible,button:focus-visible{outline:3px solid #7fc99b;outline-offset:2px}

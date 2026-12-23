@@ -28,7 +28,7 @@ CREATE TABLE IF NOT EXISTS users (
   name TEXT NOT NULL,
   login TEXT NOT NULL UNIQUE COLLATE NOCASE,
   password_hash TEXT NOT NULL,
-  role TEXT NOT NULL CHECK (role IN ('admin','operador','consulta')),
+  role TEXT NOT NULL CHECK (role IN ('admin','operador','consulta','montador')),
   photo TEXT,
   active INTEGER NOT NULL DEFAULT 1,
   created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
@@ -70,6 +70,36 @@ CREATE INDEX IF NOT EXISTS idx_mov_created ON movements(created_at);
 CREATE INDEX IF NOT EXISTS idx_mov_item ON movements(item_id);
 `);
 
+// Solicitações e checklist físico: eventos auditáveis e controle transacional.
+db.exec(`
+CREATE TABLE IF NOT EXISTS requests (
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ item_id INTEGER NOT NULL REFERENCES items(id),
+ requester_id INTEGER NOT NULL REFERENCES users(id),
+ quantity INTEGER NOT NULL CHECK(quantity>0),
+ status TEXT NOT NULL DEFAULT 'pendente' CHECK(status IN ('pendente','aceita','entregue','recusada','cancelada','devolvida')),
+ attendant_id INTEGER REFERENCES users(id),
+ note TEXT, refusal_reason TEXT,
+ created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+ attended_at TEXT, delivered_at TEXT, returned_at TEXT
+);
+CREATE TABLE IF NOT EXISTS checklist_runs (
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ inspector_id INTEGER NOT NULL REFERENCES users(id),
+ created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+ closed_at TEXT
+);
+CREATE TABLE IF NOT EXISTS checklist_entries (
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ run_id INTEGER NOT NULL REFERENCES checklist_runs(id),
+ item_id INTEGER NOT NULL REFERENCES items(id),
+ expected_location TEXT,
+ result TEXT NOT NULL CHECK(result IN ('conforme','local_incorreto','nao_encontrada','danificada','nao_verificada')),
+ observed_location TEXT, note TEXT,
+ checked_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+ UNIQUE(run_id,item_id)
+);
+`);
 // ---------------------------------------------------------------- senhas/sessão
 function hashPassword(password) {
   const salt = crypto.randomBytes(16).toString('hex');
@@ -170,7 +200,7 @@ function requireRole(...roles) {
     next();
   };
 }
-const canWrite = requireRole('admin', 'operador');
+const canWrite = requireRole('admin');
 const adminOnly = requireRole('admin');
 const intOr = (v, d = 0) => {
   const n = parseInt(v, 10);
@@ -224,7 +254,8 @@ app.get('/uploads/:file', requireAuth, (req, res) => {
 });
 
 // ---------------------------------------------------------------- dashboard
-app.get('/api/dashboard', requireAuth, (_req, res) => {
+app.get('/api/dashboard', requireAuth, (req, res) => {
+ if(req.user.role!=='admin')return res.json({totals:{items:0,units:0,low:0,zeroed:0},users:0,movementsToday:0,lowItems:[],recent:[],chart:[],byCategory:[]});
   const totals = db.prepare(`
     SELECT COUNT(*) AS items, COALESCE(SUM(quantity),0) AS units,
       SUM(CASE WHEN quantity = 0 THEN 1 ELSE 0 END) AS zeroed,
@@ -270,7 +301,7 @@ app.get('/api/items', requireAuth, (req, res) => {
   const categories = db.prepare(
     "SELECT DISTINCT category FROM items WHERE active = 1 AND category IS NOT NULL AND category <> '' ORDER BY category").all()
     .map((r) => r.category);
-  res.json({ items: items.map(publicItem), categories });
+  res.json({ items: items.map(i => { const x=publicItem(i); if(req.user.role!=='admin'){delete x.quantity;delete x.min_stock;delete x.status;} return x; }), categories });
 });
 
 app.post('/api/items', requireAuth, canWrite, upload.single('photo'), (req, res) => {
@@ -383,7 +414,7 @@ function movementQuery(query) {
   }
   return { where: where.length ? `WHERE ${where.join(' AND ')}` : '', params };
 }
-app.get('/api/movements', requireAuth, (req, res) => {
+app.get('/api/movements', requireAuth, adminOnly, (req, res) => {
   const { where, params } = movementQuery(req.query);
   const limit = Math.min(500, Math.max(1, intOr(req.query.limit, 100)));
   const movements = db.prepare(
@@ -393,7 +424,7 @@ app.get('/api/movements', requireAuth, (req, res) => {
     FROM movements m ${where} GROUP BY m.type`).all(...params);
   res.json({ movements, summary });
 });
-app.get('/api/movements.csv', requireAuth, (req, res) => {
+app.get('/api/movements.csv', requireAuth, adminOnly, (req, res) => {
   const { where, params } = movementQuery(req.query);
   const rows = db.prepare(
     `SELECT m.* FROM movements m ${where} ORDER BY m.id DESC LIMIT 10000`).all(...params);
@@ -422,7 +453,7 @@ app.post('/api/users', requireAuth, adminOnly, upload.single('photo'), (req, res
   const login = String(b.login || '').trim();
   const role = String(b.role || 'operador');
   if (!name || !login) { removePhoto(req.file?.filename); return fail(res, 400, 'Informe nome e login.'); }
-  if (!['admin', 'operador', 'consulta'].includes(role)) { removePhoto(req.file?.filename); return fail(res, 400, 'Nível de acesso inválido.'); }
+  if (!['admin', 'operador', 'consulta', 'montador'].includes(role)) { removePhoto(req.file?.filename); return fail(res, 400, 'Nível de acesso inválido.'); }
   if (!b.password || String(b.password).length < 8) { removePhoto(req.file?.filename); return fail(res, 400, 'A senha precisa ter pelo menos 8 caracteres.'); }
   try {
     const info = db.prepare('INSERT INTO users (name,login,password_hash,role,photo) VALUES (?,?,?,?,?)')
@@ -442,7 +473,7 @@ app.put('/api/users/:id', requireAuth, adminOnly, upload.single('photo'), (req, 
   const role = String(b.role || user.role);
   const active = b.active === undefined ? user.active : (b.active === '1' || b.active === 'true' ? 1 : 0);
   if (!name) { removePhoto(req.file?.filename); return fail(res, 400, 'Informe o nome.'); }
-  if (!['admin', 'operador', 'consulta'].includes(role)) { removePhoto(req.file?.filename); return fail(res, 400, 'Nível de acesso inválido.'); }
+  if (!['admin', 'operador', 'consulta', 'montador'].includes(role)) { removePhoto(req.file?.filename); return fail(res, 400, 'Nível de acesso inválido.'); }
   if (user.id === req.user.id && (role !== 'admin' || !active)) {
     removePhoto(req.file?.filename);
     return fail(res, 400, 'Você não pode rebaixar ou desativar o seu próprio usuário.');
@@ -476,7 +507,220 @@ app.delete('/api/users/:id', requireAuth, adminOnly, (req, res) => {
   res.json({ ok: true });
 });
 
+// ---------------------------------------------------------------- solicitações e atendimento
+const attendantOnly = requireRole('admin');
+const validQty = (v) => Number.isSafeInteger(Number(v)) && Number(v) > 0 && Number(v) <= 100000;
+const requestSelect = `SELECT r.*,i.name AS item_name,i.code AS item_code,i.location AS expected_location,
+ u.name AS requester_name,a.name AS attendant_name
+ FROM requests r JOIN items i ON i.id=r.item_id JOIN users u ON u.id=r.requester_id
+ LEFT JOIN users a ON a.id=r.attendant_id`;
+app.get('/api/requests',requireAuth,(req,res)=>{
+ const own=req.user.role!=='admin';
+ const rows=db.prepare(requestSelect+(own?' WHERE r.requester_id=?':'')+' ORDER BY r.id DESC LIMIT 500').all(...(own?[req.user.id]:[]));
+ res.json({requests:rows});
+});
+app.post('/api/requests',requireAuth,(req,res)=>{
+ const {item_id,quantity,note}=req.body||{};
+ if(!validQty(quantity))return fail(res,400,'Quantidade inválida.');
+ if(!String(note||'').trim())return fail(res,400,'Justifique o motivo da solicitação.');
+ const item=db.prepare('SELECT id FROM items WHERE id=? AND active=1').get(intOr(item_id));
+ if(!item)return fail(res,404,'Ferramenta não encontrada.');
+ const info=db.prepare('INSERT INTO requests(item_id,requester_id,quantity,note) VALUES(?,?,?,?)').run(item.id,req.user.id,Number(quantity),String(note||'').slice(0,500));
+ res.status(201).json({request:db.prepare(requestSelect+' WHERE r.id=?').get(info.lastInsertRowid)});
+});
+app.post('/api/requests/:id/cancel',requireAuth,(req,res)=>{
+ const r=db.prepare('SELECT * FROM requests WHERE id=?').get(intOr(req.params.id));
+ if(!r)return fail(res,404,'Solicitação não encontrada.');
+ if(r.requester_id!==req.user.id && req.user.role!=='admin')return fail(res,403,'Sem permissão.');
+ if(r.status!=='pendente')return fail(res,409,'Só é possível cancelar solicitações pendentes.');
+ db.prepare("UPDATE requests SET status='cancelada' WHERE id=?").run(r.id);
+ res.json({ok:true});
+});
+app.post('/api/requests/:id/action',requireAuth,attendantOnly,(req,res)=>{
+ const action=String(req.body?.action||'');
+ if(!['aceitar','recusar','entregar','devolver'].includes(action))return fail(res,400,'Ação inválida.');
+ db.exec('BEGIN IMMEDIATE');
+ try{
+  const r=db.prepare('SELECT * FROM requests WHERE id=?').get(intOr(req.params.id));
+  if(!r){db.exec('ROLLBACK');return fail(res,404,'Solicitação não encontrada.');}
+  const next={aceitar:'aceita',recusar:'recusada',entregar:'entregue',devolver:'devolvida'}[action];
+  const expected=action==='devolver'?'entregue':action==='entregar'?'aceita':'pendente';
+  if(r.status!==expected){db.exec('ROLLBACK');return fail(res,409,'A solicitação mudou de status. Atualize a tela.');}
+  if(action==='recusar'&&!String(req.body?.reason||'').trim()){db.exec('ROLLBACK');return fail(res,400,'Informe o motivo da recusa.');}
+  if(action==='entregar'||action==='devolver'){
+   const item=db.prepare('SELECT * FROM items WHERE id=? AND active=1').get(r.item_id);
+   if(!item){db.exec('ROLLBACK');return fail(res,404,'Ferramenta indisponível.');}
+   const delta=action==='entregar'?-r.quantity:r.quantity;
+   if(item.quantity+delta<0){db.exec('ROLLBACK');return fail(res,409,'Estoque insuficiente para atender.');}
+   db.prepare("UPDATE items SET quantity=?,updated_at=datetime('now','localtime') WHERE id=?").run(item.quantity+delta,item.id);
+   db.prepare(`INSERT INTO movements(item_id,item_name,type,quantity,delta,balance_after,user_id,user_name,requester,note)
+    VALUES(?,?,?,?,?,?,?,?,?,?)`).run(item.id,item.name,action==='entregar'?'saida':'devolucao',r.quantity,delta,item.quantity+delta,req.user.id,req.user.name,
+    db.prepare('SELECT name FROM users WHERE id=?').get(r.requester_id).name,'Solicitação #'+r.id);
+  }
+  db.prepare(`UPDATE requests SET status=?, attendant_id=?, refusal_reason=CASE WHEN ?='recusar' THEN ? ELSE refusal_reason END,
+   attended_at=CASE WHEN ? IN ('aceitar','recusar') THEN datetime('now','localtime') ELSE attended_at END,
+   delivered_at=CASE WHEN ?='entregar' THEN datetime('now','localtime') ELSE delivered_at END,
+   returned_at=CASE WHEN ?='devolver' THEN datetime('now','localtime') ELSE returned_at END WHERE id=?`).run(next,req.user.id,action,String(req.body?.reason||''),action,action,action,r.id);
+  db.exec('COMMIT');res.json({ok:true});
+ }catch(e){try{db.exec('ROLLBACK')}catch{}throw e;}
+});
+// ---------------------------------------------------------------- checklist de localização
+app.get('/api/checklists',requireAuth,adminOnly,(req,res)=>{
+ const runs=db.prepare(`SELECT c.*,u.name AS inspector_name,
+ (SELECT COUNT(*) FROM checklist_entries e WHERE e.run_id=c.id) AS checked,
+ (SELECT COUNT(*) FROM checklist_entries e WHERE e.run_id=c.id AND e.result NOT IN ('conforme','nao_verificada')) AS divergent
+ FROM checklist_runs c JOIN users u ON u.id=c.inspector_id ORDER BY c.id DESC LIMIT 100`).all();
+ res.json({runs});
+});
+app.post('/api/checklists',requireAuth,attendantOnly,(req,res)=>{
+ const info=db.prepare('INSERT INTO checklist_runs(inspector_id) VALUES(?)').run(req.user.id);
+ res.status(201).json({id:Number(info.lastInsertRowid)});
+});
+app.get('/api/checklists/:id',requireAuth,adminOnly,(req,res)=>{
+ const run=db.prepare('SELECT * FROM checklist_runs WHERE id=?').get(intOr(req.params.id));
+ if(!run)return fail(res,404,'Checklist não encontrado.');
+ const items=db.prepare(`SELECT i.id,i.code,i.name,i.location,i.quantity,
+ COALESCE((SELECT SUM(r.quantity) FROM requests r WHERE r.item_id=i.id AND r.status='entregue'),0) AS on_loan,
+ COALESCE((SELECT SUM(x.quantity) FROM external_loans x WHERE x.item_id=i.id AND x.active=1),0) AS external_loaned,
+ e.result,e.observed_location,e.note,e.checked_at
+ FROM items i LEFT JOIN checklist_entries e ON e.item_id=i.id AND e.run_id=? WHERE i.active=1 ORDER BY i.name`).all(run.id);
+ res.json({run,items});
+});
+app.post('/api/checklists/:id/check',requireAuth,attendantOnly,(req,res)=>{
+ const run=db.prepare('SELECT * FROM checklist_runs WHERE id=?').get(intOr(req.params.id));
+ if(!run)return fail(res,404,'Checklist não encontrado.');
+ if(run.closed_at)return fail(res,409,'Checklist encerrado.');
+ const {item_id,result,observed_location,note}=req.body||{};
+ if(!['conforme','local_incorreto','nao_encontrada','danificada','nao_verificada'].includes(result))return fail(res,400,'Resultado inválido.');
+ const item=db.prepare('SELECT * FROM items WHERE id=? AND active=1').get(intOr(item_id));
+ if(!item)return fail(res,404,'Ferramenta não encontrada.');
+ db.prepare(`INSERT INTO checklist_entries(run_id,item_id,expected_location,result,observed_location,note)
+ VALUES(?,?,?,?,?,?) ON CONFLICT(run_id,item_id) DO UPDATE SET result=excluded.result,observed_location=excluded.observed_location,
+ note=excluded.note,checked_at=datetime('now','localtime')`).run(run.id,item.id,item.location,result,String(observed_location||'').slice(0,120),String(note||'').slice(0,500));
+ res.json({ok:true});
+});
+app.post('/api/checklists/:id/close',requireAuth,attendantOnly,(req,res)=>{
+ const info=db.prepare("UPDATE checklist_runs SET closed_at=datetime('now','localtime') WHERE id=? AND closed_at IS NULL").run(intOr(req.params.id));
+ if(!info.changes)return fail(res,409,'Checklist não encontrado ou já encerrado.');
+ res.json({ok:true});
+});
+db.exec(`CREATE TABLE IF NOT EXISTS external_loans(
+ id INTEGER PRIMARY KEY AUTOINCREMENT, item_id INTEGER NOT NULL REFERENCES items(id),
+ borrower TEXT NOT NULL, quantity INTEGER NOT NULL CHECK(quantity>0),
+ location TEXT, note TEXT, active INTEGER NOT NULL DEFAULT 1,
+ created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+);`);
+app.get('/api/external-loans',requireAuth,adminOnly,(req,res)=>{
+ const loans=db.prepare(`SELECT e.*,i.name AS item_name,i.code AS item_code,i.quantity AS available
+ FROM external_loans e JOIN items i ON i.id=e.item_id ORDER BY e.id DESC`).all();
+ const alerts=db.prepare(`SELECT i.id,i.name,i.code,i.quantity AS available,
+ COALESCE((SELECT SUM(e.quantity) FROM external_loans e WHERE e.item_id=i.id AND e.active=1),0) AS external_loaned,
+ COALESCE((SELECT SUM(r.quantity) FROM requests r WHERE r.item_id=i.id AND r.status='entregue'),0) AS system_loaned
+ FROM items i WHERE i.active=1`).all().filter(x=>x.available===0||x.external_loaned+x.system_loaned>0);
+ const pending=db.prepare(`SELECT r.id,i.name,r.quantity,i.quantity AS available FROM requests r JOIN items i ON i.id=r.item_id WHERE r.status IN ('pendente','aceita') AND r.quantity>i.quantity`).all();
+ res.json({loans,alerts,pending});
+});
+app.post('/api/external-loans',requireAuth,adminOnly,(req,res)=>{
+ const b=req.body||{};const item=db.prepare('SELECT id FROM items WHERE id=? AND active=1').get(intOr(b.item_id));
+ if(!item)return fail(res,404,'Ferramenta não encontrada.');
+ if(!validQty(b.quantity)||!String(b.borrower||'').trim())return fail(res,400,'Informe responsável e quantidade.');
+ const info=db.prepare('INSERT INTO external_loans(item_id,borrower,quantity,location,note) VALUES(?,?,?,?,?)').run(item.id,String(b.borrower).slice(0,100),Number(b.quantity),String(b.location||'').slice(0,120),String(b.note||'').slice(0,500));
+ res.status(201).json({id:Number(info.lastInsertRowid)});
+});
+app.post('/api/external-loans/:id/return',requireAuth,adminOnly,(req,res)=>{
+ const info=db.prepare('UPDATE external_loans SET active=0 WHERE id=? AND active=1').run(intOr(req.params.id));
+ if(!info.changes)return fail(res,409,'Registro inexistente ou já encerrado.');res.json({ok:true});
+});
+app.get('/health', (_req,res)=>res.status(200).send('ok'));
 // ---------------------------------------------------------------- estáticos/erros
+
+// Checklist por celula: configuracao admin, leitura por montador e alertas persistentes.
+db.exec(`
+CREATE TABLE IF NOT EXISTS cells(id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, active INTEGER NOT NULL DEFAULT 1);
+CREATE TABLE IF NOT EXISTS cell_tools(cell_id INTEGER NOT NULL REFERENCES cells(id), item_id INTEGER NOT NULL REFERENCES items(id), expected INTEGER NOT NULL CHECK(expected>0), PRIMARY KEY(cell_id,item_id));
+CREATE TABLE IF NOT EXISTS cell_checks(id INTEGER PRIMARY KEY, cell_id INTEGER NOT NULL REFERENCES cells(id), user_id INTEGER NOT NULL REFERENCES users(id), created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, closed_at TEXT);
+CREATE TABLE IF NOT EXISTS cell_scans(check_id INTEGER NOT NULL REFERENCES cell_checks(id), item_id INTEGER NOT NULL REFERENCES items(id), observed INTEGER NOT NULL CHECK(observed>=0), PRIMARY KEY(check_id,item_id));
+`);
+// Migra bancos antigos sem apagar usuarios, senhas ou historico.
+const oldUserSchema=db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='users'").get()?.sql||'';
+if (!oldUserSchema.includes("'montador'")) {
+ db.exec(`PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE;
+ CREATE TABLE users_new (
+ id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL,
+ login TEXT NOT NULL UNIQUE COLLATE NOCASE, password_hash TEXT NOT NULL,
+ role TEXT NOT NULL CHECK(role IN ('admin','operador','consulta','montador')),
+ photo TEXT, active INTEGER NOT NULL DEFAULT 1,
+ created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')));
+ INSERT INTO users_new(id,name,login,password_hash,role,photo,active,created_at)
+ SELECT id,name,login,password_hash,role,photo,active,created_at FROM users;
+ DROP TABLE users;
+ ALTER TABLE users_new RENAME TO users;
+ COMMIT; PRAGMA foreign_keys=ON;`);
+ const issues=db.prepare('PRAGMA foreign_key_check').all();
+ if(issues.length)throw new Error('Falha na integridade da migracao de usuarios.');
+}
+const cellAccess=requireRole('admin','montador','consulta');
+app.get('/api/cells',requireAuth,cellAccess,(req,res)=>{
+ const cells=db.prepare('SELECT id,name FROM cells WHERE active=1 ORDER BY name').all();
+ res.json({cells});
+});
+app.post('/api/cells',requireAuth,adminOnly,(req,res)=>{
+ const name=String(req.body.name||'').trim().slice(0,100);
+ if(!name)return fail(res,400,'Informe o nome da celula.');
+ try{res.json({id:Number(db.prepare('INSERT INTO cells(name) VALUES(?)').run(name).lastInsertRowid)});}catch{return fail(res,409,'Celula ja cadastrada.');}
+});
+app.get('/api/cells/:id/tools',requireAuth,cellAccess,(req,res)=>{
+ const cell=db.prepare('SELECT * FROM cells WHERE id=? AND active=1').get(intOr(req.params.id));
+ if(!cell)return fail(res,404,'Celula inexistente.');
+ const tools=db.prepare('SELECT i.id,i.name,i.code,t.expected FROM cell_tools t JOIN items i ON i.id=t.item_id WHERE t.cell_id=? ORDER BY i.name').all(cell.id);
+ res.json({cell,tools});
+});
+app.post('/api/cells/:id/tools',requireAuth,adminOnly,(req,res)=>{
+ const cell=db.prepare('SELECT id FROM cells WHERE id=? AND active=1').get(intOr(req.params.id));
+ const item=db.prepare('SELECT id FROM items WHERE code=? COLLATE NOCASE AND active=1').get(String(req.body.code||'').trim());
+ const expected=Number(req.body.expected);
+ if(!cell||!item||!Number.isSafeInteger(expected)||expected<1||expected>100000)return fail(res,400,'Celula, codigo ou quantidade invalidos.');
+ db.prepare('INSERT INTO cell_tools(cell_id,item_id,expected) VALUES(?,?,?) ON CONFLICT(cell_id,item_id) DO UPDATE SET expected=excluded.expected').run(cell.id,item.id,expected);
+ res.json({ok:true});
+});
+app.delete('/api/cells/:id/tools/:item',requireAuth,adminOnly,(req,res)=>{
+ db.prepare('DELETE FROM cell_tools WHERE cell_id=? AND item_id=?').run(intOr(req.params.id),intOr(req.params.item));res.json({ok:true});
+});
+app.post('/api/cell-checks',requireAuth,cellAccess,(req,res)=>{
+ const id=intOr(req.body.cell_id);
+ if(!db.prepare('SELECT id FROM cells WHERE id=? AND active=1').get(id))return fail(res,404,'Celula inexistente.');
+ if(!db.prepare('SELECT 1 FROM cell_tools WHERE cell_id=?').get(id))return fail(res,400,'Celula sem ferramentas configuradas.');
+ const run=db.prepare('INSERT INTO cell_checks(cell_id,user_id) VALUES(?,?)').run(id,req.user.id);
+ res.json({id:Number(run.lastInsertRowid)});
+});
+function checkOwned(req,res){const run=db.prepare('SELECT * FROM cell_checks WHERE id=?').get(intOr(req.params.id));if(!run){fail(res,404,'Checklist nao encontrado.');return null;}if(req.user.role!=='admin'&&run.user_id!==req.user.id){fail(res,403,'Checklist de outro colaborador.');return null;}return run;}
+app.get('/api/cell-checks/:id',requireAuth,cellAccess,(req,res)=>{
+ const run=checkOwned(req,res);if(!run)return;
+ const tools=db.prepare(`SELECT i.id,i.name,i.code,t.expected,s.observed FROM cell_tools t JOIN items i ON i.id=t.item_id LEFT JOIN cell_scans s ON s.item_id=i.id AND s.check_id=? WHERE t.cell_id=? ORDER BY i.name`).all(run.id,run.cell_id);
+ const extra=db.prepare(`SELECT i.id,i.name,i.code,0 AS expected,s.observed FROM cell_scans s JOIN items i ON i.id=s.item_id WHERE s.check_id=? AND NOT EXISTS(SELECT 1 FROM cell_tools t WHERE t.cell_id=? AND t.item_id=s.item_id)`).all(run.id,run.cell_id);
+ res.json({run,tools:[...tools,...extra]});
+});
+app.post('/api/cell-checks/:id/scan',requireAuth,cellAccess,(req,res)=>{
+ const run=checkOwned(req,res);if(!run)return;
+ if(run.closed_at)return fail(res,409,'Checklist encerrado.');
+ const code=String(req.body.code||'').trim();const qty=Number(req.body.quantity);
+ const item=db.prepare('SELECT id FROM items WHERE code=? COLLATE NOCASE AND active=1').get(code);
+ if(!item)return fail(res,404,'Codigo nao cadastrado.');
+ if(!Number.isSafeInteger(qty)||qty<0||qty>100000)return fail(res,400,'Quantidade invalida.');
+ db.prepare('INSERT INTO cell_scans(check_id,item_id,observed) VALUES(?,?,?) ON CONFLICT(check_id,item_id) DO UPDATE SET observed=excluded.observed').run(run.id,item.id,qty);
+ res.json({ok:true});
+});
+app.post('/api/cell-checks/:id/close',requireAuth,cellAccess,(req,res)=>{
+ const run=checkOwned(req,res);if(!run)return;
+ db.prepare('UPDATE cell_checks SET closed_at=CURRENT_TIMESTAMP WHERE id=? AND closed_at IS NULL').run(run.id);
+ res.json({ok:true});
+});
+app.get('/api/cell-alerts',requireAuth,adminOnly,(req,res)=>{
+ const rows=db.prepare(`SELECT r.id,c.name AS cell,u.name AS inspector,r.closed_at,i.name AS tool,i.code,t.expected,COALESCE(s.observed,0) AS observed FROM cell_checks r JOIN cells c ON c.id=r.cell_id JOIN users u ON u.id=r.user_id JOIN cell_tools t ON t.cell_id=r.cell_id JOIN items i ON i.id=t.item_id LEFT JOIN cell_scans s ON s.check_id=r.id AND s.item_id=t.item_id WHERE r.closed_at IS NOT NULL AND COALESCE(s.observed,0)<>t.expected ORDER BY r.id DESC LIMIT 200`).all();
+ const extras=db.prepare(`SELECT r.id,c.name AS cell,u.name AS inspector,r.closed_at,i.name AS tool,i.code,0 AS expected,s.observed FROM cell_checks r JOIN cells c ON c.id=r.cell_id JOIN users u ON u.id=r.user_id JOIN cell_scans s ON s.check_id=r.id JOIN items i ON i.id=s.item_id WHERE r.closed_at IS NOT NULL AND NOT EXISTS(SELECT 1 FROM cell_tools t WHERE t.cell_id=r.cell_id AND t.item_id=s.item_id) ORDER BY r.id DESC LIMIT 100`).all();
+ res.json({alerts:[...rows,...extras]});
+});
+
 app.use(express.static(path.join(ROOT, 'public')));
 app.use((req, res, next) => {
   if (req.method === 'GET' && !req.path.startsWith('/api/')) {

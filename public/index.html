@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Controle de Ferramentas</title>
+<link rel="stylesheet" href="/style.css">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🔧</text></svg>">
+</head>
+<body>
+<div id="login-screen" class="login-screen hidden">
+  <form id="login-form" class="login-card">
+    <div class="logo">🔧</div>
+    <h1>Controle de Ferramentas</h1>
+    <p class="muted">Entre com seu usuário para acessar o estoque.</p>
+    <label>Login<input name="login" autocomplete="username" required></label>
+    <label>Senha<input name="password" type="password" autocomplete="current-password" required></label>
+    <p id="login-error" class="error hidden"></p>
+    <button class="btn primary big" type="submit">Entrar</button>
+  </form>
+</div>
+
+<div id="app" class="app hidden">
+  <aside class="sidebar">
+    <div class="brand">🔧 <span>Controle de<br>Ferramentas</span></div>
+    <nav id="nav">
+      <button data-view="dashboard" class="active">📊 Dashboard</button>
+      <button data-view="items">🧰 Itens / Estoque</button>
+      <button data-view="movements">↔️ Movimentações</button>
+      <button data-view="reports">📋 Relatórios</button>
+      <button data-view="users" id="nav-users">👥 Usuários</button>
+    </nav>
+    <div class="side-user">
+      <img id="me-photo" class="avatar" alt="">
+      <div><strong id="me-name"></strong><small id="me-role"></small></div>
+    </div>
+    <button id="btn-password" class="btn ghost">Trocar minha senha</button>
+    <button id="btn-logout" class="btn ghost">Sair</button>
+  </aside>
+
+  <main class="main">
+    <!-- DASHBOARD -->
+    <section id="view-dashboard" class="view">
+      <header class="page-head"><h2>Dashboard</h2></header>
+      <div class="cards" id="dash-cards"></div>
+      <div class="grid-2">
+        <div class="panel"><h3>Entradas x Saídas (14 dias)</h3><canvas id="chart" height="220"></canvas></div>
+        <div class="panel"><h3>Estoque por categoria</h3><div id="dash-categories"></div></div>
+      </div>
+      <div class="grid-2">
+        <div class="panel"><h3>⚠️ Estoque baixo / zerado</h3><div id="dash-low"></div></div>
+        <div class="panel"><h3>Movimentações recentes</h3><div id="dash-recent"></div></div>
+      </div>
+    </section>
+
+    <!-- ITENS -->
+    <section id="view-items" class="view hidden">
+      <header class="page-head">
+        <h2>Itens / Estoque</h2>
+        <button class="btn primary write-only" id="btn-new-item">+ Novo item</button>
+      </header>
+      <div class="toolbar">
+        <input id="item-search" type="search" placeholder="🔎 Pesquisar por nome, código, categoria ou local...">
+        <select id="item-category"><option value="">Todas as categorias</option></select>
+        <select id="item-availability">
+          <option value="">Todos</option>
+          <option value="disponivel">✅ Com estoque</option>
+          <option value="baixo">⚠️ Estoque baixo</option>
+          <option value="zerado">⛔ Zerado</option>
+        </select>
+      </div>
+      <div id="items-grid" class="items-grid"></div>
+      <p id="items-empty" class="muted hidden">Nenhum item encontrado.</p>
+    </section>
+
+    <!-- MOVIMENTAÇÕES -->
+    <section id="view-movements" class="view hidden">
+      <header class="page-head">
+        <h2>Movimentações</h2>
+        <button class="btn primary write-only" id="btn-new-movement">+ Nova movimentação</button>
+      </header>
+      <div class="quick-actions write-only">
+        <button class="btn" data-quick="entrada">⬇️ Entrada</button>
+        <button class="btn" data-quick="saida">⬆️ Saída / Retirada</button>
+        <button class="btn" data-quick="devolucao">↩️ Devolução</button>
+        <button class="btn" data-quick="ajuste">✏️ Ajuste de contagem</button>
+      </div>
+      <div class="panel"><div id="movements-list"></div></div>
+    </section>
+
+    <!-- RELATÓRIOS -->
+    <section id="view-reports" class="view hidden">
+      <header class="page-head">
+        <h2>Relatório de movimentações</h2>
+        <button class="btn" id="btn-csv">⬇️ Exportar CSV</button>
+      </header>
+      <form id="report-filters" class="toolbar wrap">
+        <label>De<input type="date" name="from"></label>
+        <label>Até<input type="date" name="to"></label>
+        <label>Tipo<select name="type">
+          <option value="">Todos</option><option value="entrada">Entrada</option>
+          <option value="saida">Saída</option><option value="devolucao">Devolução</option>
+          <option value="ajuste">Ajuste</option></select></label>
+        <label>Item<select name="item_id" id="report-item"><option value="">Todos</option></select></label>
+        <label>Responsável<select name="user_id" id="report-user"><option value="">Todos</option></select></label>
+        <label>Texto<input name="q" placeholder="retirante, observação..."></label>
+        <button class="btn primary" type="submit">Filtrar</button>
+      </form>
+      <div id="report-summary" class="cards small"></div>
+      <div class="panel table-wrap"><table id="report-table"></table></div>
+    </section>
+
+    <!-- USUÁRIOS -->
+    <section id="view-users" class="view hidden">
+      <header class="page-head">
+        <h2>Usuários e níveis de acesso</h2>
+        <button class="btn primary" id="btn-new-user">+ Novo usuário</button>
+      </header>
+      <div class="panel table-wrap"><table id="users-table"></table></div>
+      <div class="panel">
+        <h3>O que cada nível pode fazer</h3>
+        <ul class="muted">
+          <li><strong>Administrador:</strong> tudo, inclusive gerenciar usuários e excluir itens.</li>
+          <li><strong>Operador:</strong> cadastrar/editar itens e registrar movimentações.</li>
+          <li><strong>Consulta:</strong> só visualizar estoque, dashboard e relatórios.</li>
+        </ul>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div id="modal" class="modal hidden"><div class="modal-card" id="modal-card"></div></div>
+<div id="toast" class="toast hidden"></div>
+<script src="/app.js"></script>
+</body>
+</html>

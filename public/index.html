@@ -22,13 +22,18 @@
 
 <div id="app" class="app hidden">
   <aside class="sidebar">
-    <div class="brand">🔧 <span>Controle de<br>Ferramentas</span></div>
+    <div class="brand"><img src="/logo-caoa.png" alt="Logo"> <span>Central de<br>Ferramentaria</span></div>
     <nav id="nav">
-      <button data-view="dashboard" class="active">📊 Dashboard</button>
-      <button data-view="items">🧰 Itens / Estoque</button>
-      <button data-view="movements">↔️ Movimentações</button>
-      <button data-view="reports">📋 Relatórios</button>
+      <button data-view="dashboard" class="active admin-only">📊 Dashboard</button>
+      <button data-view="items" class="admin-only">🧰 Itens / Estoque</button>
+      <button data-view="requests">📨 Solicitações</button>
+        <button data-view="search">🔎 Pesquisar ferramentas</button>
+        <button data-view="external" class="admin-only">📋 Empréstimos externos</button>
+        <button data-view="checklists" class="admin-only">✅ Checklist</button>
+        <button data-view="movements" class="admin-only">↔️ Movimentações</button>
+      <button data-view="reports" class="admin-only">📋 Relatórios</button>
       <button data-view="users" id="nav-users">👥 Usuários</button>
+    <button data-view="cells" id="nav-cells" class="hidden">Checklist por Célula</button>
     </nav>
     <div class="side-user">
       <img id="me-photo" class="avatar" alt="">
@@ -40,7 +45,8 @@
 
   <main class="main">
     <!-- DASHBOARD -->
-    <section id="view-dashboard" class="view">
+    <section id="view-cells" class="view hidden"><h2>Checklist por Célula</h2><label>Célula <select id="cell-select" onchange="loadCellTools()"></select></label><div id="cell-tools"></div><div id="cell-admin" class="hidden"><h3>Configuração do administrador</h3><input id="cell-name" placeholder="Nome da nova célula"><button class="btn" onclick="createCell()">Criar célula</button><p><input id="cell-tool-code" placeholder="Código da ferramenta"><input id="cell-expected" type="number" min="1" value="1" placeholder="Quantidade prevista"><button class="btn" onclick="addCellTool()">Adicionar ou atualizar ferramenta</button></p><h3>Alertas de divergência</h3><div id="cell-alerts"></div></div><hr><button class="btn primary" onclick="startCellCheck()">Iniciar conferência</button><div id="cell-scan-area" class="hidden"><h3>Bipagem das ferramentas</h3><label>Código da ferramenta <input id="scan-code" autocomplete="off" placeholder="Bipe o código"></label><label>Quantidade encontrada <input id="scan-qty" type="number" min="0" value="1"></label><button class="btn" onclick="scanCellTool()">Registrar leitura</button><button class="btn primary" onclick="closeCellCheck()">Finalizar checklist</button></div><div id="cell-check-result"></div></section>
+<section id="view-dashboard" class="view">
       <header class="page-head"><h2>Dashboard</h2></header>
       <div class="cards" id="dash-cards"></div>
       <div class="grid-2">
@@ -131,6 +137,6 @@
 
 <div id="modal" class="modal hidden"><div class="modal-card" id="modal-card"></div></div>
 <div id="toast" class="toast hidden"></div>
-<script src="/app.js"></script>
+<script src="/app.js?v=4"></script>
 </body>
 </html>

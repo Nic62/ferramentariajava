@@ -660,6 +660,22 @@ if (!oldUserSchema.includes("'montador'")) {
  if(issues.length)throw new Error('Falha na integridade da migracao de usuarios.');
 }
 const cellAccess=requireRole('admin','montador','consulta');
+// Histórico de checklists por célula: administradores veem todos; demais usuários, apenas os próprios.
+app.get('/api/cell-checks',requireAuth,cellAccess,(req,res)=>{
+ const ownOnly=req.user.role==='admin'?'':'WHERE r.user_id=?';
+ const args=req.user.role==='admin'?[]:[req.user.id];
+ const history=db.prepare(`
+  SELECT r.id,r.cell_id,c.name AS cell,u.name AS inspector,r.created_at,r.closed_at,
+   (SELECT COUNT(*) FROM cell_tools t LEFT JOIN cell_scans s ON s.check_id=r.id AND s.item_id=t.item_id
+     WHERE t.cell_id=r.cell_id AND COALESCE(s.observed,0)<>t.expected)
+   +
+   (SELECT COUNT(*) FROM cell_scans s WHERE s.check_id=r.id AND NOT EXISTS
+     (SELECT 1 FROM cell_tools t WHERE t.cell_id=r.cell_id AND t.item_id=s.item_id)) AS divergences
+  FROM cell_checks r JOIN cells c ON c.id=r.cell_id JOIN users u ON u.id=r.user_id
+  ${ownOnly} ORDER BY r.id DESC LIMIT 300
+ `).all(...args);
+ res.json({history});
+});
 app.get('/api/cells',requireAuth,cellAccess,(req,res)=>{
  const cells=db.prepare('SELECT id,name FROM cells WHERE active=1 ORDER BY name').all();
  res.json({cells});
@@ -703,11 +719,11 @@ app.get('/api/cell-checks/:id',requireAuth,cellAccess,(req,res)=>{
 app.post('/api/cell-checks/:id/scan',requireAuth,cellAccess,(req,res)=>{
  const run=checkOwned(req,res);if(!run)return;
  if(run.closed_at)return fail(res,409,'Checklist encerrado.');
- const code=String(req.body.code||'').trim();const qty=Number(req.body.quantity);
+ const code=String(req.body.code||'').trim();
  const item=db.prepare('SELECT id FROM items WHERE code=? COLLATE NOCASE AND active=1').get(code);
  if(!item)return fail(res,404,'Codigo nao cadastrado.');
- if(!Number.isSafeInteger(qty)||qty<0||qty>100000)return fail(res,400,'Quantidade invalida.');
- db.prepare('INSERT INTO cell_scans(check_id,item_id,observed) VALUES(?,?,?) ON CONFLICT(check_id,item_id) DO UPDATE SET observed=excluded.observed').run(run.id,item.id,qty);
+ // Cada leitura do código de barras soma uma unidade conferida.
+ db.prepare('INSERT INTO cell_scans(check_id,item_id,observed) VALUES(?,?,1) ON CONFLICT(check_id,item_id) DO UPDATE SET observed=observed+1').run(run.id,item.id);
  res.json({ok:true});
 });
 app.post('/api/cell-checks/:id/close',requireAuth,cellAccess,(req,res)=>{

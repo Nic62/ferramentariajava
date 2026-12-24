@@ -474,6 +474,7 @@ app.put('/api/users/:id', requireAuth, adminOnly, upload.single('photo'), (req, 
   const active = b.active === undefined ? user.active : (b.active === '1' || b.active === 'true' ? 1 : 0);
   if (!name) { removePhoto(req.file?.filename); return fail(res, 400, 'Informe o nome.'); }
   if (!['admin', 'operador', 'consulta', 'montador'].includes(role)) { removePhoto(req.file?.filename); return fail(res, 400, 'Nível de acesso inválido.'); }
+  if (b.password && String(b.password).length < 8) { removePhoto(req.file?.filename); return fail(res, 400, 'A senha precisa ter pelo menos 8 caracteres.'); }
   if (user.id === req.user.id && (role !== 'admin' || !active)) {
     removePhoto(req.file?.filename);
     return fail(res, 400, 'Você não pode rebaixar ou desativar o seu próprio usuário.');
@@ -486,7 +487,6 @@ app.put('/api/users/:id', requireAuth, adminOnly, upload.single('photo'), (req, 
     .run(name, role, active, req.file?.filename || user.photo, user.id);
   if (req.file) removePhoto(user.photo);
   if (b.password) {
-    if (String(b.password).length < 8) return fail(res, 400, 'A senha precisa ter pelo menos 8 caracteres.');
     db.prepare('UPDATE users SET password_hash=? WHERE id=?').run(hashPassword(String(b.password)), user.id);
     db.prepare('DELETE FROM sessions WHERE user_id=?').run(user.id);
   }

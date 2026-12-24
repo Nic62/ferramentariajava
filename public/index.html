@@ -29,6 +29,7 @@
         <button data-view="search">⌕ &nbsp;Consultar ferramentas</button>
         <button data-view="requests">▤ &nbsp;Solicitações</button>
         <button data-view="cells" id="nav-cells">▦ &nbsp;Checklist por célula</button>
+        <button data-view="cell-history" id="nav-cell-history">◷ &nbsp;Histórico de checklists</button>
         <button data-view="items" class="admin-only">🧰 &nbsp;Estoque</button>
         <button data-view="movements" class="admin-only">⇄ &nbsp;Movimentações</button>
         <button data-view="checklists" class="admin-only">☑ &nbsp;Checklist de localização</button>
@@ -80,9 +81,9 @@
           <div id="cell-scan-area" class="hidden">
             <h3>Registrar ferramenta</h3>
             <div class="form-grid">
-              <label>Código da ferramenta<input id="scan-code" placeholder="Bipe ou digite o código"></label>
-              <label>Quantidade encontrada<input id="scan-qty" type="number" min="0" value="1"></label>
+              <label>Bipar ferramenta<input id="scan-code" placeholder="Leia o código de barras" autocomplete="off"></label>
             </div>
+            <p class="muted">Cada leitura registra uma unidade. A conferência exibe somente o nome da ferramenta e o resultado.</p>
             <button class="btn primary" onclick="scanCellTool()">Registrar bipagem</button>
             <button class="btn" onclick="closeCellCheck()">Finalizar checklist</button>
             <div id="cell-check-result"></div>
@@ -99,6 +100,13 @@
           </div>
           <h3>Alertas de divergências</h3><div id="cell-alerts"></div>
         </div>
+      </section>
+
+      <section id="view-cell-history" class="view hidden">
+        <header class="page-head"><h2>Histórico de checklists por célula</h2><button class="btn" onclick="loadCellHistory()">Atualizar</button></header>
+        <p class="muted">Consulte conferências anteriores e abra um registro para ver os resultados por ferramenta.</p>
+        <div class="panel table-wrap"><table id="cell-history-table"></table></div>
+        <div id="cell-history-detail" class="panel hidden" style="margin-top:16px"></div>
       </section>
 
       <section id="view-items" class="view hidden">

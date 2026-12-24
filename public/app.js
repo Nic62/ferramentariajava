@@ -63,6 +63,7 @@ function start(user) {
     el.classList.toggle('hidden', !canWrite()));
   document.querySelectorAll('.admin-only').forEach(el=>el.classList.toggle('hidden',user.role!=='admin'));
   $('#nav-cells').classList.toggle('hidden',!['admin','montador','consulta'].includes(user.role));
+  $('#nav-cell-history').classList.toggle('hidden',!['admin','montador','consulta'].includes(user.role));
   showView(['montador','consulta'].includes(user.role)?'cells':user.role==='admin'?'dashboard':'search');
 }
 function avatarFallback(name) {
@@ -85,6 +86,7 @@ function showView(view) {
   document.querySelectorAll('.view').forEach((s) =>
     s.classList.toggle('hidden', s.id !== `view-${view}`));
   if (view === 'cells') loadCells();
+  if (view === 'cell-history') loadCellHistory();
   if (view === 'dashboard') loadDashboard();
   if (view === 'items') loadItems();
   if (view === 'movements') loadMovements();
@@ -530,7 +532,7 @@ async function loadCellTools(){
  $('#cell-tools').innerHTML='';
  if(!selectedCell)return;
  try{const {tools}=await api(`/api/cells/${selectedCell}/tools`);
- $('#cell-tools').innerHTML=tools.map(t=>`<p>${esc(t.code)} | ${esc(t.name)} | Previsto: ${t.expected} ${me.role==='admin'?`<button class="btn small" onclick="removeCellTool(${t.id})">Remover</button>`:''}</p>`).join('')||'Nenhuma ferramenta configurada.';
+ $('#cell-tools').innerHTML=tools.map(t=>me.role==='admin'?`<p>${esc(t.code)} | ${esc(t.name)} | Previsto: ${t.expected} <button class="btn small" onclick="removeCellTool(${t.id})">Remover</button></p>`:`<p>${esc(t.name)}</p>`).join('')||'Nenhuma ferramenta configurada.';
  }catch(e){toast(e.message,true)}
 }
 async function addCellTool(){
@@ -549,16 +551,35 @@ async function startCellCheck(){
  try{const r=await postJson('/api/cell-checks',{cell_id:selectedCell});selectedCheck=r.id;$('#cell-scan-area').classList.remove('hidden');await refreshCellCheck();$('#scan-code').focus()}
  catch(e){toast(e.message,true)}
 }
-async function refreshCellCheck(){if(!selectedCheck)return;const {run,tools}=await api(`/api/cell-checks/${selectedCheck}`);$('#cell-check-result').innerHTML=`<h3>Checklist #${run.id}</h3>`+tools.map(t=>`<p>${esc(t.code)} | ${esc(t.name)} | Esperado: ${t.expected} | Conferido: ${t.observed??'Pendente'} | <strong>${t.observed===null?'Pendente':t.observed===t.expected?'Conforme':'Divergência'}</strong></p>`).join('');}
+async function refreshCellCheck(target='#cell-check-result'){
+ if(!selectedCheck)return;
+ const {run,tools}=await api(`/api/cell-checks/${selectedCheck}`);
+ $(target).innerHTML=`<h3>Checklist #${run.id}</h3>`+tools.map(t=>{
+  const observed=Number(t.observed||0);
+  const status=run.closed_at?(observed===t.expected?'Conforme':'Divergência'):(t.observed===null?'Pendente':observed===t.expected?'Conforme':'Divergência');
+  return `<p><strong>${esc(t.name)}</strong> <span class="badge ${status==='Divergência'?'danger':''}">${status}</span></p>`;
+ }).join('')||'<p>Nenhuma ferramenta configurada neste checklist.</p>';
+}
 async function scanCellTool(){
  if(!selectedCheck)return toast('Inicie um checklist antes de registrar a bipagem.',true);
- const code=$('#scan-code').value.trim(), quantity=Number($('#scan-qty').value);
+ const code=$('#scan-code').value.trim();
  if(!code)return toast('Bipe ou digite o código da ferramenta.',true);
- if(!Number.isSafeInteger(quantity)||quantity<0)return toast('Informe uma quantidade válida.',true);
- try{await postJson(`/api/cell-checks/${selectedCheck}/scan`,{code,quantity});$('#scan-code').value='';$('#scan-qty').value='1';await refreshCellCheck();$('#scan-code').focus()}
+ try{await postJson(`/api/cell-checks/${selectedCheck}/scan`,{code});$('#scan-code').value='';await refreshCellCheck();$('#scan-code').focus()}
  catch(e){toast(e.message,true)}
 }
-async function closeCellCheck(){if(!selectedCheck)return;try{await postJson(`/api/cell-checks/${selectedCheck}/close`,{});await refreshCellCheck();$('#cell-scan-area').classList.add('hidden');selectedCheck=0;toast('Checklist finalizado.');if(me.role==='admin')await loadCellAlerts()}catch(e){toast(e.message,true)}}
+async function closeCellCheck(){if(!selectedCheck)return;try{await postJson(`/api/cell-checks/${selectedCheck}/close`,{});await refreshCellCheck();$('#cell-scan-area').classList.add('hidden');selectedCheck=0;toast('Checklist finalizado.');if(me.role==='admin')await loadCellAlerts();await loadCellHistory()}catch(e){toast(e.message,true)}}
+async function openCellHistory(id){
+ try{
+  selectedCheck=Number(id);
+  const detail=$('#cell-history-detail');detail.classList.remove('hidden');
+  await refreshCellCheck('#cell-history-detail');
+ }catch(e){toast(e.message,true)}
+}
+async function loadCellHistory(){
+ try{
+  const {history}=await api('/api/cell-checks');
+  $('#cell-history-table').innerHTML='<tr><th>Nº</th><th>Célula</th><th>Responsável</th><th>Data</th><th>Divergências</th><th>Status</th><th></th></tr>'+history.map(h=>`<tr><td>#${h.id}</td><td>${esc(h.cell)}</td><td>${esc(h.inspector)}</td><td>${fmtDate(h.created_at)}</td><td>${h.closed_at?h.divergences:'—'}</td><td>${h.closed_at?'Finalizado':'Em andamento'}</td><td><button class="btn small" onclick="openCellHistory(${h.id})">Ver</button></td></tr>`).join('')||'<tr><td colspan="7">Nenhum checklist registrado.</td></tr>';
+ }catch(e){toast(e.message,true)}
+}
 async function loadCellAlerts(){try{const {alerts}=await api('/api/cell-alerts');$('#cell-alerts').innerHTML=alerts.length?alerts.map(a=>`<p><strong>Checklist #${a.id} | ${esc(a.cell)}</strong> | ${esc(a.tool)} (${esc(a.code)}) | Esperado: ${a.expected} | Encontrado: ${a.observed} | ${esc(a.inspector)}</p>`).join(''):'Nenhuma divergência registrada.'}catch(e){toast(e.message,true)}}
-$('#scan-code').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();$('#scan-qty').focus()}});
-$('#scan-qty').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();scanCellTool()}});
+$('#scan-code').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();scanCellTool()}});

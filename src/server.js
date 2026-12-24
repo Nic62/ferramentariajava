@@ -661,9 +661,9 @@ if (!oldUserSchema.includes("'montador'")) {
 }
 const cellAccess=requireRole('admin','montador','consulta');
 // Histórico de checklists por célula: administradores veem todos; demais usuários, apenas os próprios.
-app.get('/api/cell-checks',requireAuth,cellAccess,(req,res)=>{
- const ownOnly=req.user.role==='admin'?'':'WHERE r.user_id=?';
- const args=req.user.role==='admin'?[]:[req.user.id];
+app.get('/api/cell-checks',requireAuth,adminOnly,(req,res)=>{
+ const ownOnly='';
+ const args=[];
  const history=db.prepare(`
   SELECT r.id,r.cell_id,c.name AS cell,u.name AS inspector,r.created_at,r.closed_at,
    (SELECT COUNT(*) FROM cell_tools t LEFT JOIN cell_scans s ON s.check_id=r.id AND s.item_id=t.item_id
@@ -688,7 +688,9 @@ app.post('/api/cells',requireAuth,adminOnly,(req,res)=>{
 app.get('/api/cells/:id/tools',requireAuth,cellAccess,(req,res)=>{
  const cell=db.prepare('SELECT * FROM cells WHERE id=? AND active=1').get(intOr(req.params.id));
  if(!cell)return fail(res,404,'Celula inexistente.');
- const tools=db.prepare('SELECT i.id,i.name,i.code,t.expected FROM cell_tools t JOIN items i ON i.id=t.item_id WHERE t.cell_id=? ORDER BY i.name').all(cell.id);
+ const tools=req.user.role==='montador'
+  ? db.prepare('SELECT i.id,i.name FROM cell_tools t JOIN items i ON i.id=t.item_id WHERE t.cell_id=? ORDER BY i.name').all(cell.id)
+  : db.prepare('SELECT i.id,i.name,i.code,t.expected FROM cell_tools t JOIN items i ON i.id=t.item_id WHERE t.cell_id=? ORDER BY i.name').all(cell.id);
  res.json({cell,tools});
 });
 app.post('/api/cells/:id/tools',requireAuth,adminOnly,(req,res)=>{
@@ -710,24 +712,39 @@ app.post('/api/cell-checks',requireAuth,cellAccess,(req,res)=>{
  res.json({id:Number(run.lastInsertRowid)});
 });
 function checkOwned(req,res){const run=db.prepare('SELECT * FROM cell_checks WHERE id=?').get(intOr(req.params.id));if(!run){fail(res,404,'Checklist nao encontrado.');return null;}if(req.user.role!=='admin'&&run.user_id!==req.user.id){fail(res,403,'Checklist de outro colaborador.');return null;}return run;}
-app.get('/api/cell-checks/:id',requireAuth,cellAccess,(req,res)=>{
+app.get('/api/cell-checks/:id',requireAuth,adminOnly,(req,res)=>{
  const run=checkOwned(req,res);if(!run)return;
  const tools=db.prepare(`SELECT i.id,i.name,i.code,t.expected,s.observed FROM cell_tools t JOIN items i ON i.id=t.item_id LEFT JOIN cell_scans s ON s.item_id=i.id AND s.check_id=? WHERE t.cell_id=? ORDER BY i.name`).all(run.id,run.cell_id);
  const extra=db.prepare(`SELECT i.id,i.name,i.code,0 AS expected,s.observed FROM cell_scans s JOIN items i ON i.id=s.item_id WHERE s.check_id=? AND NOT EXISTS(SELECT 1 FROM cell_tools t WHERE t.cell_id=? AND t.item_id=s.item_id)`).all(run.id,run.cell_id);
  res.json({run,tools:[...tools,...extra]});
 });
+app.get('/api/cell-checks/:id/current',requireAuth,requireRole('montador'),(req,res)=>{
+ const run=checkOwned(req,res);if(!run)return;
+ const total=db.prepare('SELECT COUNT(*) AS n FROM cell_tools WHERE cell_id=?').get(run.cell_id).n;
+ const completed=db.prepare('SELECT COUNT(*) AS n FROM cell_scans WHERE check_id=?').get(run.id).n;
+ const current=db.prepare(`SELECT i.id,i.name,i.photo FROM cell_tools t JOIN items i ON i.id=t.item_id
+  LEFT JOIN cell_scans s ON s.check_id=? AND s.item_id=i.id WHERE t.cell_id=? AND s.item_id IS NULL ORDER BY i.name LIMIT 1`).get(run.id,run.cell_id);
+ res.json({run:{id:run.id,closed_at:run.closed_at},current:current?{...current,photo:current.photo?'/uploads/'+current.photo:null}:null,completed,total});
+});
 app.post('/api/cell-checks/:id/scan',requireAuth,cellAccess,(req,res)=>{
  const run=checkOwned(req,res);if(!run)return;
  if(run.closed_at)return fail(res,409,'Checklist encerrado.');
  const code=String(req.body.code||'').trim();
- const item=db.prepare('SELECT id FROM items WHERE code=? COLLATE NOCASE AND active=1').get(code);
- if(!item)return fail(res,404,'Codigo nao cadastrado.');
- // Cada leitura do código de barras soma uma unidade conferida.
- db.prepare('INSERT INTO cell_scans(check_id,item_id,observed) VALUES(?,?,1) ON CONFLICT(check_id,item_id) DO UPDATE SET observed=observed+1').run(run.id,item.id);
- res.json({ok:true});
+ const quantity=Number(req.body.quantity);
+ if(!code)return fail(res,400,'Bipe o código da peça.');
+ if(!Number.isSafeInteger(quantity)||quantity<0||quantity>100000)return fail(res,400,'Quantidade inválida.');
+ const current=db.prepare(`SELECT i.id,i.code,t.expected FROM cell_tools t JOIN items i ON i.id=t.item_id
+  LEFT JOIN cell_scans s ON s.check_id=? AND s.item_id=i.id WHERE t.cell_id=? AND s.item_id IS NULL ORDER BY i.name LIMIT 1`).get(run.id,run.cell_id);
+ if(!current)return fail(res,409,'Todas as peças desta célula já foram conferidas.');
+ if(current.code.toLowerCase()!==code.toLowerCase())return fail(res,409,'Código divergente. Confira a etiqueta da peça exibida e tente novamente.');
+ db.prepare('INSERT INTO cell_scans(check_id,item_id,observed) VALUES(?,?,?)').run(run.id,current.id,quantity);
+ const divergence=quantity===current.expected?null:`Quantidade divergente: foi informado ${quantity}.`;
+ res.json({ok:true,divergence});
 });
 app.post('/api/cell-checks/:id/close',requireAuth,cellAccess,(req,res)=>{
  const run=checkOwned(req,res);if(!run)return;
+ const pending=db.prepare('SELECT COUNT(*) AS n FROM cell_tools t LEFT JOIN cell_scans s ON s.check_id=? AND s.item_id=t.item_id WHERE t.cell_id=? AND s.item_id IS NULL').get(run.id,run.cell_id).n;
+ if(pending>0)return fail(res,409,`Ainda existem ${pending} peça(s) para conferir.`);
  db.prepare('UPDATE cell_checks SET closed_at=CURRENT_TIMESTAMP WHERE id=? AND closed_at IS NULL').run(run.id);
  res.json({ok:true});
 });

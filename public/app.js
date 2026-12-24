@@ -59,6 +59,10 @@ function start(user) {
   $('#me-role').textContent = ROLE[user.role] || user.role;
   $('#me-photo').src = user.photo || avatarFallback(user.name);
   $('#nav-users').classList.toggle('hidden', user.role !== 'admin');
+  // Montador tem acesso exclusivo à conferência por célula e ao histórico.
+  const isMontador = user.role === 'montador';
+  document.querySelectorAll('#nav button[data-view="search"], #nav button[data-view="requests"]').forEach(el => el.classList.toggle('hidden', isMontador));
+  $('#btn-request')?.classList.toggle('hidden', isMontador);
   document.querySelectorAll('.write-only').forEach((el) =>
     el.classList.toggle('hidden', !canWrite()));
   document.querySelectorAll('.admin-only').forEach(el=>el.classList.toggle('hidden',user.role!=='admin'));

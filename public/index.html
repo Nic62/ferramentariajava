@@ -46,6 +46,40 @@
       .btn{min-height:52px}
       .table-wrap{overflow-x:auto}
     }
+  
+    .who{font-size:19px;font-weight:800}
+    .hist-row{cursor:pointer}
+    .hist-row:hover{background:#eef4fb}
+    .badge{display:inline-block;padding:3px 10px;border-radius:999px;background:#e6ebf2;font-weight:700}
+    .badge.danger{background:#f8d7da;color:#842029}
+    .badge.okb{background:#d1e7dd;color:#0a5132}
+    .check-toolbar{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}
+    .check-toolbar .btn{min-height:52px;border-radius:12px;font-weight:700}
+    .check-toolbar .btn.active{background:#10274b;color:#fff}
+    .result-btns{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin:10px 0}
+    .result-btns button{min-height:60px;font-size:17px;font-weight:800;border-radius:12px;border:2px solid #10274b;background:#fff}
+    .result-btns button.sel-conforme{background:#0a7a42;color:#fff}
+    .result-btns button.sel-local_incorreto{background:#b7791f;color:#fff}
+    .result-btns button.sel-nao_encontrada{background:#c0392b;color:#fff}
+    .result-btns button.sel-danificada{background:#6c3483;color:#fff}
+    .check-card{border:2px solid #d7dee8;border-radius:14px;padding:14px;margin:12px 0}
+    .check-card.done{border-color:#0a7a42}
+    .check-card.bad{border-color:#c0392b}
+    .sticky-actions{position:sticky;bottom:0;background:#fff;padding:10px 0;display:grid;gap:8px}
+    .sticky-actions .btn{min-height:62px;font-size:19px;font-weight:800;border-radius:14px}
+    #cell-summary{font-size:19px;font-weight:700;margin:10px 0}
+    .tool-chip{display:inline-block;background:#eef4fb;border-radius:12px;padding:10px 12px;margin:4px;font-size:17px}
+  
+    .queue-title{font-size:19px;font-weight:800;margin:14px 0 6px}
+    .queue-item{display:flex;align-items:center;gap:12px;padding:12px;border:2px solid #d7dee8;border-radius:12px;margin:6px 0;font-size:18px;background:#fff}
+    .queue-item .mark{flex:0 0 40px;height:40px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:22px;font-weight:900;background:#e6ebf2;color:#667}
+    .queue-item.done{border-color:#0a7a42;background:#eaf7f0}
+    .queue-item.done .mark{background:#0a7a42;color:#fff}
+    .queue-item.bad{border-color:#c0392b;background:#fdecea}
+    .queue-item.bad .mark{background:#c0392b;color:#fff}
+    .queue-item.now{border-color:#10274b;border-width:3px;background:#eef4fb}
+    .queue-item.now .mark{background:#10274b;color:#fff}
+    .queue-item small{color:#556}
   </style>
 </head>
 <body>
@@ -116,12 +150,13 @@
         <header class="page-head"><h2>Checklist por célula</h2></header>
         <div class="panel">
           <label>Selecione a célula<select id="cell-select"><option value="">Selecione uma célula</option></select></label>
-          <div id="cell-tools"></div>
+          <div id="cell-summary"></div><div id="cell-tools"></div>
           <div class="toolbar"><button id="btn-start-check" class="btn primary" onclick="startCellCheck()">▶ Iniciar conferência / bipagem</button></div>
           <div id="cell-scan-area" class="hidden">
             <div id="cell-progress-wrap"><div id="cell-progress"></div></div>
             <p id="cell-progress-label"></p>
             <div id="cell-current-piece"></div>
+            <div id="cell-queue"></div>
             <div id="scan-feedback" role="status" aria-live="assertive"></div>
             <label style="font-size:19px;font-weight:700">Bipe a ferramenta
               <input id="scan-code" placeholder="Aponte o coletor e aperte o gatilho" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="done">
@@ -161,7 +196,9 @@
 
       <section id="view-cell-history" class="view hidden">
         <header class="page-head"><h2>Histórico de checklists por célula</h2><button class="btn" onclick="loadCellHistory()">Atualizar</button></header>
-        <p class="muted">Consulte conferências anteriores e abra um registro para ver os resultados por ferramenta.</p>
+        <p class="muted">Consulte conferências anteriores, veja <strong>quem fez</strong> cada uma e abra um registro para ver os resultados por ferramenta.</p>
+        <div class="toolbar"><input id="cell-history-search" placeholder="🔎 Buscar por usuário, célula ou nº..." autocomplete="off">
+        <select id="cell-history-status"><option value="">Todos os status</option><option value="aberto">Em andamento</option><option value="finalizado">Finalizado</option><option value="divergencia">Com divergência</option></select></div>
         <div class="panel table-wrap"><table id="cell-history-table"></table></div>
         <div id="cell-history-detail" class="panel hidden" style="margin-top:16px"></div>
       </section>
@@ -186,6 +223,7 @@
       <section id="view-checklists" class="view hidden">
         <header class="page-head"><h2>Checklist de localização</h2><button id="btn-checklist" class="btn primary">＋ Iniciar checklist</button></header>
         <p class="muted">Confira a localização física e registre divergências. O checklist não altera o saldo do estoque.</p>
+        <div class="toolbar"><input id="checklist-search" placeholder="🔎 Buscar por usuário ou nº do checklist..." autocomplete="off"></div>
         <div class="panel table-wrap"><table id="checklist-runs"></table></div>
         <div id="checklist-detail" class="panel hidden" style="margin-top:16px"></div>
       </section>
@@ -197,7 +235,7 @@
       </section>
 
       <section id="view-reports" class="view hidden">
-        <header class="page-head"><h2>Relatórios</h2><button id="btn-csv" class="btn">Exportar CSV</button></header>
+        <header class="page-head"><h2>Relatórios</h2><button id="btn-csv" class="btn">Exportar CSV</button><a class="btn" href="/api/backup">⬇ Backup do banco</a></header>
         <form id="report-filters" class="panel">
           <div class="form-grid">
             <label>Tipo<select name="type"><option value="">Todos</option><option value="entrada">Entrada</option><option value="saida">Saída</option><option value="devolucao">Devolução</option><option value="ajuste">Ajuste</option></select></label>

@@ -3,7 +3,10 @@ const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const TYPE = { entrada: '⬇️ Entrada', saida: '⬆️ Saída', devolucao: '↩️ Devolução', ajuste: '✏️ Ajuste' };
-const ROLE = { admin: 'Administrador', operador: 'Operador', consulta: 'Consulta', montador: 'Montador' };
+const ROLE = { admin: 'Administrador', team_lider: 'Team Líder', operador: 'Operador', consulta: 'Consulta', montador: 'Montador' };
+// Normaliza o nível vindo do banco: "Administrador", "ADMIN", "team lider" etc. viram a chave certa.
+const normalizeRole=(r)=>{const k=String(r||'').trim().toLocaleLowerCase('pt-BR').replace(/[\s-]+/g,'_');
+ return {administrador:'admin',admin:'admin',team_lider:'team_lider',lider:'team_lider',teamleader:'team_lider',lider_de_equipe:'team_lider'}[k]||k;};
 let me = null;
 let itemsCache = [];
 
@@ -25,7 +28,9 @@ const fmtDate = (s) => {
   const d = new Date(s.replace(' ', 'T'));
   return isNaN(d) ? s : d.toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
 };
-const canWrite = () => me && me.role === 'admin';
+const canWrite = () => me && ['admin','team_lider'].includes(me.role);
+// Nome de quem fez o checklist, aceitando os nomes de campo mais comuns da API.
+const whoDid=(o={})=>o.inspector_name||o.inspector||o.user_name||o.username||o.created_by_name||o.responsavel||o.responsible||o.user?.name||o.created_by||o.login||'Usuário não informado';
 
 // ---------------------------------------------------------------- login/boot
 $('#login-form').addEventListener('submit', async (e) => {
@@ -52,7 +57,7 @@ async function boot() {
   }
 }
 function start(user) {
-  me = user;
+  user.role=normalizeRole(user.role); me = user;
   $('#login-screen').classList.add('hidden');
   $('#app').classList.remove('hidden');
   $('#me-name').textContent = user.name;
@@ -65,10 +70,10 @@ function start(user) {
   $('#btn-request')?.classList.toggle('hidden', isMontador);
   document.querySelectorAll('.write-only').forEach((el) =>
     el.classList.toggle('hidden', !canWrite()));
-  document.querySelectorAll('.admin-only').forEach(el=>el.classList.toggle('hidden',user.role!=='admin'));
+  document.querySelectorAll('.admin-only').forEach(el=>el.classList.toggle('hidden',!['admin','team_lider'].includes(user.role)));
   $('#nav-cells').classList.toggle('hidden',!['admin','montador','consulta'].includes(user.role));
-  $('#nav-cell-history').classList.toggle('hidden',user.role!=='admin');
-  showView(['montador','consulta'].includes(user.role)?'cells':user.role==='admin'?'dashboard':'search');
+  $('#nav-cell-history').classList.toggle('hidden',!['admin','team_lider'].includes(user.role));
+  showView(['montador','consulta'].includes(user.role)?'cells':['admin','team_lider'].includes(user.role)?'dashboard':'search');
 }
 function avatarFallback(name) {
   const initials = name.split(/\s+/).slice(0, 2).map((p) => p[0]).join('').toUpperCase();
@@ -206,7 +211,7 @@ async function loadItems() {
         <button class="btn small" onclick="openMovement('devolucao', ${i.id})">Devolver</button>
         <button class="btn small" onclick="openMovement('entrada', ${i.id})">Entrada</button>
         <button class="btn small" onclick="openItemForm(${i.id})">Editar</button>
-        ${me.role === 'admin' ? `<button class="btn small" onclick="deleteItem(${i.id}, '${esc(i.name).replaceAll("'", "\\'")}')">Excluir</button>` : ''}
+        ${canWrite() ? `<button class="btn small" onclick="deleteItem(${i.id}, '${esc(i.name).replaceAll("'", "\\'")}')">Excluir</button>` : ''}
       </div>` : ''}
     </article>`).join('');
 }
@@ -344,7 +349,7 @@ async function loadUsers() {
     ${users.map((u) => `<tr>
       <td><img class="avatar" src="${u.photo || avatarFallback(u.name)}"></td>
       <td><strong>${esc(u.name)}</strong></td><td>${esc(u.login)}</td>
-      <td>${ROLE[u.role]}</td>
+      <td>${ROLE[normalizeRole(u.role)]||esc(u.role)}</td>
       <td><span class="badge ${u.active ? 'ok' : 'zerado'}">${u.active ? 'Ativo' : 'Desativado'}</span></td>
       <td style="white-space:nowrap">
         <button class="btn small" onclick="openUserForm(${u.id})">Editar</button>
@@ -362,7 +367,7 @@ function openUserForm(id) {
         <label class="full">Nome *<input name="name" required value="${esc(user?.name || '')}"></label>
         ${user ? '' : '<label>Login *<input name="login" required autocomplete="off"></label>'}
         <label>Nível de acesso<select name="role">
-          ${Object.entries(ROLE).map(([v, l]) => `<option value="${v}" ${user?.role === v ? 'selected' : ''}>${l}</option>`).join('')}
+          ${Object.entries(ROLE).map(([v, l]) => `<option value="${v}" ${normalizeRole(user?.role) === v ? 'selected' : ''}>${l}</option>`).join('')}
         </select></label>
         <label>${user ? 'Nova senha (deixe vazio p/ manter)' : 'Senha * (mín. 8 caracteres)'}
           <input name="password" type="password" autocomplete="new-password" ${user ? '' : 'required'}></label>
@@ -462,22 +467,56 @@ async function requestAction(id,action){
  }catch(e){toast(e.message,true)}
 }
 // ---------------------------------------------------------------- Checklist de localização
-let currentChecklist=null;
+let currentChecklist=null, checklistRuns=[], checklistItems=[], checklistFilter='pendentes', checklistRun=null;
 async function loadChecklists(){
- try{const {runs}=await api('/api/checklists');$('#checklist-runs').innerHTML='<tr><th>ID</th><th>Responsável</th><th>Iniciado</th><th>Conferidos</th><th>Divergências</th><th>Status</th><th></th></tr>'+runs.map(r=>`<tr><td>#${r.id}</td><td>${esc(r.inspector_name)}</td><td>${fmtDate(r.created_at)}</td><td>${r.checked}</td><td>${r.divergent}</td><td>${r.closed_at?'Encerrado':'Aberto'}</td><td><button class="btn small" onclick="openChecklist(${r.id})">Abrir</button></td></tr>`).join('')}
+ try{const {runs}=await api('/api/checklists');checklistRuns=runs;renderChecklistRuns();}
  catch(e){toast(e.message,true)}
 }
-$('#btn-checklist').addEventListener('click',async()=>{try{const {id}=await postJson('/api/checklists');await loadChecklists();openChecklist(id)}catch(e){toast(e.message,true)}});
+function renderChecklistRuns(){
+ const q=($('#checklist-search')?.value||'').toLocaleLowerCase('pt-BR');
+ const rows=checklistRuns.filter(r=>!q||[r.id,whoDid(r)].join(' ').toLocaleLowerCase('pt-BR').includes(q));
+ $('#checklist-runs').innerHTML='<tr><th>ID</th><th>Quem fez</th><th>Iniciado</th><th>Conferidos</th><th>Divergências</th><th>Status</th><th></th></tr>'+(rows.map(r=>`<tr class="hist-row" onclick="openChecklist(${r.id})"><td>#${r.id}</td><td class="who">👤 ${esc(whoDid(r))}</td><td>${fmtDate(r.created_at)}</td><td>${r.checked}</td><td>${r.divergent?`<span class="badge danger">${r.divergent}</span>`:'0'}</td><td>${r.closed_at?'<span class="badge okb">Encerrado</span>':'<span class="badge">Aberto</span>'}</td><td><button class="btn small" onclick="event.stopPropagation();openChecklist(${r.id})">Abrir</button></td></tr>`).join('')||'<tr><td colspan="7">Nenhum checklist encontrado.</td></tr>');
+}
+$('#checklist-search')?.addEventListener('input',renderChecklistRuns);
+$('#btn-checklist').addEventListener('click',async()=>{try{const {id}=await postJson('/api/checklists');toast('Checklist criado. Toque no resultado de cada ferramenta — salva sozinho.');await loadChecklists();openChecklist(id)}catch(e){toast(e.message,true)}});
 async function openChecklist(id){
  try{
-  const {run,items}=await api('/api/checklists/'+id);currentChecklist=id;
-  const panel=$('#checklist-detail');panel.classList.remove('hidden');
-  panel.innerHTML=`<h3>Conferência #${id} ${run.closed_at?'(encerrada)':''}</h3><p class="muted">Registre a posição observada. Quantidade emprestada registrada não significa ferramenta desaparecida.</p>`+items.map(i=>`<div class="check-row"><div><strong>${esc(i.name)}</strong><br><small>Código: ${esc(i.code||'—')} | Esperado: ${esc(i.location||'Não definido')}<br>Disponível: ${i.quantity} | Emprestado via solicitações: ${i.on_loan} | Empréstimos externos: ${i.external_loaned||0}</small></div><select id="result-${i.id}" ${run.closed_at?'disabled':''}><option value="nao_verificada">Não verificada</option>${[['conforme','Conforme'],['local_incorreto','Local incorreto'],['nao_encontrada','Não encontrada'],['danificada','Danificada']].map(([v,l])=>`<option value="${v}" ${i.result===v?'selected':''}>${l}</option>`).join('')}</select><input id="observed-${i.id}" placeholder="Local observado" value="${esc(i.observed_location||'')}" ${run.closed_at?'disabled':''}><div><input id="note-${i.id}" placeholder="Observação" value="${esc(i.note||'')}" ${run.closed_at?'disabled':''}>${!run.closed_at&&canWrite()?`<button class="btn small primary" onclick="saveCheck(${i.id})">Salvar</button>`:''}</div></div>`).join('')+(!run.closed_at&&canWrite()?`<p><button class="btn" onclick="closeChecklist(${id})">Encerrar checklist</button></p>`:'');
+  const {run,items}=await api('/api/checklists/'+id);currentChecklist=id;checklistRun=run;checklistItems=items;
+  renderChecklistDetail();
+  $('#checklist-detail').scrollIntoView({behavior:'smooth'});
  }catch(e){toast(e.message,true)}
 }
-async function saveCheck(item_id){try{await postJson(`/api/checklists/${currentChecklist}/check`,{item_id,result:$('#result-'+item_id).value,observed_location:$('#observed-'+item_id).value,note:$('#note-'+item_id).value});toast('Conferência registrada.');loadChecklists()}catch(e){toast(e.message,true)}}
-async function closeChecklist(id){if(!confirm('Encerrar este checklist?'))return;try{await postJson(`/api/checklists/${id}/close`);await loadChecklists();openChecklist(id)}catch(e){toast(e.message,true)}}
-
+function checklistCounts(){const done=checklistItems.filter(i=>i.result&&i.result!=='nao_verificada');return{total:checklistItems.length,done:done.length,pending:checklistItems.length-done.length,bad:done.filter(i=>i.result!=='conforme').length};}
+function renderChecklistDetail(){
+  const run=checklistRun,id=currentChecklist,c=checklistCounts(),panel=$('#checklist-detail');
+  panel.classList.remove('hidden');
+  const pct=c.total?Math.round(c.done/c.total*100):100;
+  const visible=checklistItems.filter(i=>checklistFilter==='todos'||(checklistFilter==='pendentes'&&(!i.result||i.result==='nao_verificada'))||(checklistFilter==='divergentes'&&i.result&&i.result!=='nao_verificada'&&i.result!=='conforme')||(checklistFilter==='conformes'&&i.result==='conforme'));
+  panel.innerHTML=`<h3>Conferência #${id} ${run.closed_at?'(encerrada)':''}</h3>
+  <p class="who">👤 Feita por: ${esc(whoDid(run))}</p>
+  <p class="muted">Iniciada em ${fmtDate(run.created_at)}${run.closed_at?' · Encerrada em '+fmtDate(run.closed_at):''}. Toque no resultado de cada ferramenta — salva sozinho, sem botão de salvar.</p>
+  <div id="cell-progress-wrap"><div id="cell-progress" style="width:${pct}%"></div></div>
+  <p id="cell-progress-label">${c.done} de ${c.total} conferidas (${pct}%) · faltam ${c.pending} · divergências ${c.bad}</p>
+  <div class="check-toolbar">${[['pendentes',`⏳ Pendentes (${c.pending})`],['divergentes',`⚠ Divergentes (${c.bad})`],['conformes','✔ Conformes'],['todos','Todas']].map(([v,l])=>`<button class="btn ${checklistFilter===v?'active':''}" onclick="checklistFilter='${v}';renderChecklistDetail()">${l}</button>`).join('')}</div>`
+  +(visible.map(i=>`<div class="check-card ${i.result==='conforme'?'done':i.result&&i.result!=='nao_verificada'?'bad':''}">
+    <strong style="font-size:20px">${esc(i.name)}</strong><br>
+    <small>Código: ${esc(i.code||'—')} | Esperado: ${esc(i.location||'Não definido')} | Disponível: ${i.quantity} | Emprestado: ${i.on_loan} | Externo: ${i.external_loaned||0}</small>
+    <select id="result-${i.id}" class="hidden"><option value="nao_verificada">Não verificada</option>${[['conforme','Conforme'],['local_incorreto','Local incorreto'],['nao_encontrada','Não encontrada'],['danificada','Danificada']].map(([v,l])=>`<option value="${v}" ${i.result===v?'selected':''}>${l}</option>`).join('')}</select>
+    <div class="result-btns">${[['conforme','✔ Conforme'],['local_incorreto','📍 Local incorreto'],['nao_encontrada','✕ Não encontrada'],['danificada','⚠ Danificada']].map(([v,l])=>`<button type="button" class="${i.result===v?'sel-'+v:''}" ${run.closed_at||!canWrite()?'disabled':''} onclick="setCheckResult(${i.id},'${v}')">${l}</button>`).join('')}</div>
+    <div class="form-grid"><label>Local observado<input id="observed-${i.id}" placeholder="Onde ela está de verdade" value="${esc(i.observed_location||'')}" ${run.closed_at?'disabled':''} onchange="saveCheck(${i.id},true)"></label>
+    <label>Observação<input id="note-${i.id}" placeholder="Observação (opcional)" value="${esc(i.note||'')}" ${run.closed_at?'disabled':''} onchange="saveCheck(${i.id},true)"></label></div>
+  </div>`).join('')||'<p>Nada aqui nesse filtro. 🎉</p>')
+  +(!run.closed_at&&canWrite()?`<div class="sticky-actions"><button class="btn primary" onclick="closeChecklist(${id})">Encerrar checklist (${c.pending} pendentes)</button></div>`:'');
+}
+async function setCheckResult(item_id,value){$('#result-'+item_id).value=value;await saveCheck(item_id);}
+async function saveCheck(item_id,silent=false){
+ try{await postJson(`/api/checklists/${currentChecklist}/check`,{item_id,result:$('#result-'+item_id).value,observed_location:$('#observed-'+item_id).value,note:$('#note-'+item_id).value});
+  const item=checklistItems.find(i=>i.id===item_id);if(item){item.result=$('#result-'+item_id).value;item.observed_location=$('#observed-'+item_id).value;item.note=$('#note-'+item_id).value;}
+  if(!silent){toast('✔ Conferência registrada.');scanSignal?.(true);}
+  renderChecklistDetail();loadChecklists();
+ }catch(e){toast(e.message,true);scanSignal?.(false);}
+}
+async function closeChecklist(id){const c=checklistCounts();if(!confirm(c.pending?`Ainda faltam ${c.pending} ferramentas sem conferir. Encerrar mesmo assim?`:'Encerrar este checklist?'))return;try{await postJson(`/api/checklists/${id}/close`);await loadChecklists();openChecklist(id)}catch(e){toast(e.message,true)}}
 
 let searchCache=[];
 async function quickSearch(){
@@ -516,6 +555,30 @@ function toggleCollectorKeyboard(){const el=$('#scan-code');const hide=el.getAtt
 async function keepScreenAwake(){try{wakeLock=await navigator.wakeLock?.request('screen');}catch{}}
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&selectedCheck)keepScreenAwake();});
 
+
+let currentPieceName='';
+function localDone(){try{return JSON.parse(localStorage.getItem('ferr-done-'+selectedCheck)||'[]')}catch{return[]}}
+function pushLocalDone(entry){const list=localDone();list.push(entry);localStorage.setItem('ferr-done-'+selectedCheck,JSON.stringify(list));}
+function renderQueue(tools,currentName){
+ const el=$('#cell-queue');if(!el)return;
+ let items=[];
+ if(tools&&tools.length){
+   let nowMarked=false;
+   items=tools.map(t=>{
+     const obs=t.observed===null||t.observed===undefined?null:Number(t.observed);
+     let cls='',mark='○',label='aguardando';
+     if(obs!==null&&obs===Number(t.expected)){cls='done';mark='✔';label=`conferido ${obs}/${t.expected}`;}
+     else if(obs!==null){cls='bad';mark='⚠';label=`divergência ${obs}/${t.expected}`;}
+     else if(!nowMarked){cls='now';mark='▶';label='bipando agora';nowMarked=true;}
+     return `<div class="queue-item ${cls}"><span class="mark">${mark}</span><span><strong>${esc(t.name)}</strong><br><small>${label}</small></span></div>`;
+   });
+ }else{
+   items=localDone().map(d=>`<div class="queue-item ${d.divergence?'bad':'done'}"><span class="mark">${d.divergence?'⚠':'✔'}</span><span><strong>${esc(d.name||d.code)}</strong><br><small>${d.divergence?'divergência registrada':'conferido'}</small></span></div>`);
+   if(currentName)items.push(`<div class="queue-item now"><span class="mark">▶</span><span><strong>${esc(currentName)}</strong><br><small>bipando agora</small></span></div>`);
+ }
+ el.innerHTML=items.length?`<p class="queue-title">Peça por peça</p>`+items.join(''):'';
+}
+
 async function loadCells(){
  try{
  const {cells}=await api('/api/cells');
@@ -553,10 +616,14 @@ $('#cell-select').addEventListener('change',async()=>{
 });
 async function loadCellTools(){
  selectedCell=Number($('#cell-select').value)||0;
- $('#cell-tools').innerHTML='';
+ $('#cell-tools').innerHTML='';$('#cell-summary').textContent='';
  if(!selectedCell)return;
  try{const {tools}=await api(`/api/cells/${selectedCell}/tools`);
- $('#cell-tools').innerHTML=tools.map(t=>me.role==='admin'?`<p>${esc(t.code)} | ${esc(t.name)} | Previsto: ${t.expected} <button class="btn small" onclick="removeCellTool(${t.id})">Remover</button></p>`:`<p>${esc(t.name)}</p>`).join('')||'Nenhuma ferramenta configurada.';
+ const totalUnits=tools.reduce((a,t)=>a+(Number(t.expected)||0),0);
+ $('#cell-summary').textContent=tools.length?`🧰 ${tools.length} ferramentas · ${totalUnits} unidades para conferir nesta célula`:'';
+ $('#btn-start-check').disabled=!tools.length;
+ $('#btn-start-check').textContent=tools.length?'▶ Iniciar conferência / bipagem':'Cadastre ferramentas nesta célula para iniciar';
+ $('#cell-tools').innerHTML=tools.map(t=>`<span class="tool-chip"><strong>${esc(t.name)}</strong>${me.role==='admin'?` <small>${esc(t.code)} · previsto ${t.expected}</small> <button class="btn small" onclick="removeCellTool(${t.id})">Remover</button>`:''}</span>`).join('')||'Nenhuma ferramenta configurada nesta célula.';
  }catch(e){toast(e.message,true)}
 }
 async function addCellTool(){
@@ -572,7 +639,7 @@ async function removeCellTool(id){try{await api(`/api/cells/${selectedCell}/tool
 async function startCellCheck(){
  selectedCell=Number($('#cell-select').value)||0;
  if(!selectedCell)return toast('Selecione uma célula.',true);
- try{const r=await postJson('/api/cell-checks',{cell_id:selectedCell});selectedCheck=r.id;localStorage.setItem('ferr-check',String(r.id));localStorage.setItem('ferr-cell',String(selectedCell));keepScreenAwake();$('#cell-scan-area').classList.remove('hidden');setFeedback('Conferência iniciada. Bipe a primeira ferramenta.','wait');$('#cell-scan-area').classList.toggle('admin-check-mode',me.role==='admin');await refreshCellCheck();$('#scan-code').focus()}
+ try{const r=await postJson('/api/cell-checks',{cell_id:selectedCell});selectedCheck=r.id;localStorage.removeItem('ferr-done-'+r.id);localStorage.setItem('ferr-check',String(r.id));localStorage.setItem('ferr-cell',String(selectedCell));keepScreenAwake();$('#cell-scan-area').classList.remove('hidden');setFeedback('Conferência iniciada. Bipe a primeira ferramenta.','wait');$('#cell-scan-area').classList.toggle('admin-check-mode',me.role==='admin');await refreshCellCheck();$('#scan-code').focus()}
  catch(e){toast(e.message,true)}
 }
 async function refreshCellCheck(target='#cell-check-result'){
@@ -584,10 +651,14 @@ async function refreshCellCheck(target='#cell-check-result'){
   const pct=total?Math.round(completed/total*100):100;
   $('#cell-progress').style.width=pct+'%';
   $('#cell-progress-label').textContent=current?`Faltam ${total-completed} de ${total} ferramentas (${pct}% conferido)`:`Tudo conferido: ${total} de ${total} ✔`;
+  currentPieceName=current?current.name:'';
+  // Fila peça por peça: tenta a lista completa; se o perfil não tiver acesso, usa o registro local dos bips.
+  try{const full=await api(`/api/cell-checks/${selectedCheck}`);renderQueue(full.tools,currentPieceName);}
+  catch{renderQueue(null,currentPieceName);}
   return;
  }
- const {run,tools}=await api(`/api/cell-checks/${selectedCheck}`);
- $(target).innerHTML=`<h3>Checklist #${run.id}</h3>`+tools.map(t=>{const observed=Number(t.observed||0);const status=run.closed_at?(observed===t.expected?'Conforme':'Divergência'):(t.observed===null?'Pendente':observed===t.expected?'Conforme':'Divergência');return `<p><strong>${esc(t.name)}</strong> <span class="badge ${status==='Divergência'?'danger':''}">${status}</span> <small>Código: ${esc(t.code)} | Esperado: ${t.expected} | Conferido: ${observed}</small></p>`;}).join('')||'<p>Nenhuma ferramenta configurada neste checklist.</p>';
+ const {run,tools}=await api(`/api/cell-checks/${selectedCheck}`);renderQueue(tools,'');
+ $(target).innerHTML=`<h3>Checklist #${run.id}${run.cell?' · '+esc(run.cell):''}</h3><p class="who">👤 Feita por: ${esc(whoDid(run))}</p><p class="muted">Iniciada em ${fmtDate(run.created_at)}${run.closed_at?' · Finalizada em '+fmtDate(run.closed_at):' · Em andamento'} · ${tools.filter(t=>t.observed!==null&&Number(t.observed)===t.expected).length} conformes · ${tools.filter(t=>t.observed!==null&&Number(t.observed)!==t.expected).length} divergências · ${tools.filter(t=>t.observed===null).length} pendentes</p>`+tools.map(t=>{const observed=Number(t.observed||0);const status=run.closed_at?(observed===t.expected?'Conforme':'Divergência'):(t.observed===null?'Pendente':observed===t.expected?'Conforme':'Divergência');return `<p><strong>${esc(t.name)}</strong> <span class="badge ${status==='Divergência'?'danger':''}">${status}</span> <small>Código: ${esc(t.code)} | Esperado: ${t.expected} | Conferido: ${observed}</small></p>`;}).join('')||'<p>Nenhuma ferramenta configurada neste checklist.</p>';
 }
 async function scanCellTool(){
  if(scanBusy)return; // gatilho apertado 2x não registra 2x
@@ -598,6 +669,7 @@ async function scanCellTool(){
  scanBusy=true;$('#btn-scan').disabled=true;setFeedback('Registrando…','wait');
  try{
   const result=await postJson(`/api/cell-checks/${selectedCheck}/scan`,{code,quantity});
+  pushLocalDone({name:currentPieceName,code,quantity,divergence:result.divergence||null});
   $('#scan-code').value='';$('#scan-quantity').value='1';
   await refreshCellCheck();
   if(result.divergence){setFeedback('⚠ DIVERGÊNCIA: '+result.divergence,'err');scanSignal(false);}
@@ -609,13 +681,27 @@ async function scanCellTool(){
 }
 async function closeCellCheck(){if(!selectedCheck)return;if(!confirm('Finalizar o checklist agora? Ferramentas não bipadas entram como divergência.'))return;try{await postJson(`/api/cell-checks/${selectedCheck}/close`,{});if(me.role==='admin')await refreshCellCheck();$('#cell-scan-area').classList.add('hidden');selectedCheck=0;localStorage.removeItem('ferr-check');try{wakeLock?.release();}catch{} toast('Checklist finalizado.');if(me.role==='admin')await loadCellAlerts();}catch(e){toast(e.message,true)}}
 async function openCellHistory(id){
- if(me.role!=='admin')return toast('Acesso restrito à administração.',true);
+ if(!['admin','team_lider'].includes(me.role))return toast('Acesso restrito à administração e ao team líder.',true);
  try{selectedCheck=Number(id);const detail=$('#cell-history-detail');detail.classList.remove('hidden');await refreshCellCheck('#cell-history-detail');}catch(e){toast(e.message,true)}
 }
+let cellHistoryCache=[];
 async function loadCellHistory(){
- if(me.role!=='admin')return;
- try{const {history}=await api('/api/cell-checks');$('#cell-history-table').innerHTML='<tr><th>Nº</th><th>Célula</th><th>Responsável</th><th>Data</th><th>Divergências</th><th>Status</th><th></th></tr>'+history.map(h=>`<tr><td>#${h.id}</td><td>${esc(h.cell)}</td><td>${esc(h.inspector)}</td><td>${fmtDate(h.created_at)}</td><td>${h.closed_at?h.divergences:'—'}</td><td>${h.closed_at?'Finalizado':'Em andamento'}</td><td><button class="btn small" onclick="openCellHistory(${h.id})">Ver</button></td></tr>`).join('')||'<tr><td colspan="7">Nenhum checklist registrado.</td></tr>';}catch(e){toast(e.message,true)}
+ if(!['admin','team_lider'].includes(me.role))return;
+ try{const {history}=await api('/api/cell-checks');cellHistoryCache=history;renderCellHistory();}catch(e){toast(e.message,true)}
 }
+function renderCellHistory(){
+ const q=($('#cell-history-search')?.value||'').toLocaleLowerCase('pt-BR');
+ const st=$('#cell-history-status')?.value||'';
+ const rows=cellHistoryCache.filter(h=>{
+   if(q&&![h.id,h.cell,whoDid(h)].join(' ').toLocaleLowerCase('pt-BR').includes(q))return false;
+   if(st==='aberto'&&h.closed_at)return false;
+   if(st==='finalizado'&&!h.closed_at)return false;
+   if(st==='divergencia'&&!(h.divergences>0))return false;
+   return true;});
+ $('#cell-history-table').innerHTML='<tr><th>Nº</th><th>Célula</th><th>Quem fez</th><th>Data</th><th>Divergências</th><th>Status</th><th></th></tr>'+(rows.map(h=>`<tr class="hist-row" onclick="openCellHistory(${h.id})"><td>#${h.id}</td><td>${esc(h.cell)}</td><td class="who">👤 ${esc(whoDid(h))}</td><td>${fmtDate(h.created_at)}</td><td>${h.closed_at?(h.divergences?`<span class="badge danger">${h.divergences}</span>`:'<span class="badge okb">0</span>'):'—'}</td><td>${h.closed_at?'<span class="badge okb">Finalizado</span>':'<span class="badge">Em andamento</span>'}</td><td><button class="btn small" onclick="event.stopPropagation();openCellHistory(${h.id})">Ver</button></td></tr>`).join('')||'<tr><td colspan="7">Nenhum checklist encontrado.</td></tr>');
+}
+$('#cell-history-search')?.addEventListener('input',renderCellHistory);
+$('#cell-history-status')?.addEventListener('change',renderCellHistory);
 async function loadCellAlerts(){try{const {alerts}=await api('/api/cell-alerts');$('#cell-alerts').innerHTML=alerts.length?alerts.map(a=>`<p><strong>Checklist #${a.id} | ${esc(a.cell)}</strong> | ${esc(a.tool)} (${esc(a.code)}) | Esperado: ${a.expected} | Encontrado: ${a.observed} | ${esc(a.inspector)}</p>`).join(''):'Nenhuma divergência registrada.'}catch(e){toast(e.message,true)}}
 $('#scan-code').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();scanCellTool()}});
 

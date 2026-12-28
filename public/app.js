@@ -503,13 +503,31 @@ async function returnExternal(id){if(!confirm('Marcar como devolvida?'))return;t
 boot();
 
 let selectedCell=0, selectedCheck=0;
+
+// ===== Coletor Honeywell: foco, feedback e trava anti-bip-duplo =====
+let scanBusy=false, wakeLock=null;
+function focusScan(){const el=$('#scan-code');if(el&&!el.disabled){el.focus();el.select?.();}}
+function clearScan(){$('#scan-code').value='';$('#scan-quantity').value='1';setFeedback('','');focusScan();}
+function stepQty(d){const el=$('#scan-quantity');el.value=Math.max(0,(Number(el.value)||0)+d);focusScan();}
+function setFeedback(msg,kind='ok'){const el=$('#scan-feedback');if(!el)return;el.textContent=msg;el.className=kind||'';el.id='scan-feedback';}
+function beep(ok=true){try{const ctx=beep.ctx||(beep.ctx=new (window.AudioContext||window.webkitAudioContext)());const o=ctx.createOscillator(),g=ctx.createGain();o.frequency.value=ok?1320:220;o.connect(g);g.connect(ctx.destination);g.gain.value=.12;o.start();o.stop(ctx.currentTime+(ok?.12:.35));}catch{}}
+function scanSignal(ok){beep(ok);try{navigator.vibrate?.(ok?60:[120,60,120]);}catch{}}
+function toggleCollectorKeyboard(){const el=$('#scan-code');const hide=el.getAttribute('inputmode')!=='none';el.setAttribute('inputmode',hide?'none':'text');$('#btn-keyboard').textContent=hide?'⌨ Mostrar teclado da tela':'⌨ Esconder teclado da tela';el.blur();setTimeout(focusScan,50);}
+async function keepScreenAwake(){try{wakeLock=await navigator.wakeLock?.request('screen');}catch{}}
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&selectedCheck)keepScreenAwake();});
+
 async function loadCells(){
  try{
  const {cells}=await api('/api/cells');
  $('#cell-select').innerHTML='<option value="">Selecione uma célula</option>'+cells.map(c=>`<option value="${c.id}">${esc(c.name)}</option>`).join('');
  $('#cell-admin').classList.toggle('hidden',me.role!=='admin');
+ const savedCell=Number(localStorage.getItem('ferr-cell'))||0;
+ if(!selectedCell&&savedCell&&cells.some(c=>c.id===savedCell)){selectedCell=savedCell;$('#cell-select').value=String(savedCell);}
  if(selectedCell&&cells.some(c=>c.id===selectedCell))$('#cell-select').value=selectedCell;
  await loadCellTools();if(me.role==='admin')await loadCellAlerts();
+ // Retoma conferência aberta se o coletor fechou o navegador no meio.
+ const savedCheck=Number(localStorage.getItem('ferr-check'))||0;
+ if(savedCheck&&!selectedCheck&&me.role==='montador'){selectedCheck=savedCheck;try{$('#cell-scan-area').classList.remove('hidden');await refreshCellCheck();keepScreenAwake();focusScan();setFeedback('Conferência retomada de onde parou.','wait');}catch{selectedCheck=0;localStorage.removeItem('ferr-check');$('#cell-scan-area').classList.add('hidden');}}
  }catch(e){toast(e.message,true)}
 }
 async function createCell(){
@@ -527,7 +545,8 @@ async function createCell(){
 }
 $('#cell-select').addEventListener('change',async()=>{
  selectedCell=Number($('#cell-select').value)||0;
- selectedCheck=0;
+ if(selectedCell)localStorage.setItem('ferr-cell',String(selectedCell));
+ selectedCheck=0;localStorage.removeItem('ferr-check');
  $('#cell-scan-area').classList.add('hidden');
  $('#cell-check-result').innerHTML='';$('#cell-current-piece').innerHTML='';
  await loadCellTools();
@@ -553,7 +572,7 @@ async function removeCellTool(id){try{await api(`/api/cells/${selectedCell}/tool
 async function startCellCheck(){
  selectedCell=Number($('#cell-select').value)||0;
  if(!selectedCell)return toast('Selecione uma célula.',true);
- try{const r=await postJson('/api/cell-checks',{cell_id:selectedCell});selectedCheck=r.id;$('#cell-scan-area').classList.remove('hidden');$('#cell-scan-area').classList.toggle('admin-check-mode',me.role==='admin');await refreshCellCheck();$('#scan-code').focus()}
+ try{const r=await postJson('/api/cell-checks',{cell_id:selectedCell});selectedCheck=r.id;localStorage.setItem('ferr-check',String(r.id));localStorage.setItem('ferr-cell',String(selectedCell));keepScreenAwake();$('#cell-scan-area').classList.remove('hidden');setFeedback('Conferência iniciada. Bipe a primeira ferramenta.','wait');$('#cell-scan-area').classList.toggle('admin-check-mode',me.role==='admin');await refreshCellCheck();$('#scan-code').focus()}
  catch(e){toast(e.message,true)}
 }
 async function refreshCellCheck(target='#cell-check-result'){
@@ -562,25 +581,33 @@ async function refreshCellCheck(target='#cell-check-result'){
   const {run,current,completed,total}=await api(`/api/cell-checks/${selectedCheck}/current`);
   $('#cell-current-piece').innerHTML=current?`<div class="check-piece">${current.photo?`<img src="${esc(current.photo)}" alt="Foto da peça">`:'<div class="piece-no-photo">Foto não cadastrada</div>'}<div><h2>${esc(current.name)}</h2><p class="muted">Peça ${completed+1} de ${total}</p></div></div>`:`<h3>Conferência concluída</h3><p>Todas as peças foram verificadas. Finalize o checklist.</p>`;
   $('#scan-code').disabled=!current;$('#scan-quantity').disabled=!current;
+  const pct=total?Math.round(completed/total*100):100;
+  $('#cell-progress').style.width=pct+'%';
+  $('#cell-progress-label').textContent=current?`Faltam ${total-completed} de ${total} ferramentas (${pct}% conferido)`:`Tudo conferido: ${total} de ${total} ✔`;
   return;
  }
  const {run,tools}=await api(`/api/cell-checks/${selectedCheck}`);
  $(target).innerHTML=`<h3>Checklist #${run.id}</h3>`+tools.map(t=>{const observed=Number(t.observed||0);const status=run.closed_at?(observed===t.expected?'Conforme':'Divergência'):(t.observed===null?'Pendente':observed===t.expected?'Conforme':'Divergência');return `<p><strong>${esc(t.name)}</strong> <span class="badge ${status==='Divergência'?'danger':''}">${status}</span> <small>Código: ${esc(t.code)} | Esperado: ${t.expected} | Conferido: ${observed}</small></p>`;}).join('')||'<p>Nenhuma ferramenta configurada neste checklist.</p>';
 }
 async function scanCellTool(){
+ if(scanBusy)return; // gatilho apertado 2x não registra 2x
  if(!selectedCheck)return toast('Inicie um checklist antes de registrar a bipagem.',true);
  const code=$('#scan-code').value.trim();const quantity=Number($('#scan-quantity').value);
- if(!code)return toast('Bipe ou digite o código da peça.',true);
- if(!Number.isSafeInteger(quantity)||quantity<0)return toast('Digite uma quantidade válida.',true);
+ if(!code){setFeedback('Bipe a ferramenta primeiro.','err');scanSignal(false);return focusScan();}
+ if(!Number.isSafeInteger(quantity)||quantity<0){setFeedback('Quantidade inválida. Use 0 se a ferramenta estiver faltando.','err');scanSignal(false);return;}
+ scanBusy=true;$('#btn-scan').disabled=true;setFeedback('Registrando…','wait');
  try{
   const result=await postJson(`/api/cell-checks/${selectedCheck}/scan`,{code,quantity});
   $('#scan-code').value='';$('#scan-quantity').value='1';
   await refreshCellCheck();
-  if(result.divergence)toast('Divergência registrada: '+result.divergence,true);else toast('Peça validada.');
-  $('#scan-code').focus();
- }catch(e){toast(e.message,true);$('#scan-code').focus()}
+  if(result.divergence){setFeedback('⚠ DIVERGÊNCIA: '+result.divergence,'err');scanSignal(false);}
+  else{setFeedback('✔ Peça validada. Bipe a próxima.','ok');scanSignal(true);}
+ }catch(e){
+  // Não limpa o código: se foi rede, é só apertar Registrar de novo, sem bipar outra vez.
+  setFeedback('✕ Não registrou: '+e.message+' Confira e aperte Registrar de novo (sem bipar de novo) ou Limpar código.','err');scanSignal(false);
+ }finally{scanBusy=false;$('#btn-scan').disabled=false;focusScan();}
 }
-async function closeCellCheck(){if(!selectedCheck)return;try{await postJson(`/api/cell-checks/${selectedCheck}/close`,{});if(me.role==='admin')await refreshCellCheck();$('#cell-scan-area').classList.add('hidden');selectedCheck=0;toast('Checklist finalizado.');if(me.role==='admin')await loadCellAlerts();}catch(e){toast(e.message,true)}}
+async function closeCellCheck(){if(!selectedCheck)return;if(!confirm('Finalizar o checklist agora? Ferramentas não bipadas entram como divergência.'))return;try{await postJson(`/api/cell-checks/${selectedCheck}/close`,{});if(me.role==='admin')await refreshCellCheck();$('#cell-scan-area').classList.add('hidden');selectedCheck=0;localStorage.removeItem('ferr-check');try{wakeLock?.release();}catch{} toast('Checklist finalizado.');if(me.role==='admin')await loadCellAlerts();}catch(e){toast(e.message,true)}}
 async function openCellHistory(id){
  if(me.role!=='admin')return toast('Acesso restrito à administração.',true);
  try{selectedCheck=Number(id);const detail=$('#cell-history-detail');detail.classList.remove('hidden');await refreshCellCheck('#cell-history-detail');}catch(e){toast(e.message,true)}
@@ -591,3 +618,5 @@ async function loadCellHistory(){
 }
 async function loadCellAlerts(){try{const {alerts}=await api('/api/cell-alerts');$('#cell-alerts').innerHTML=alerts.length?alerts.map(a=>`<p><strong>Checklist #${a.id} | ${esc(a.cell)}</strong> | ${esc(a.tool)} (${esc(a.code)}) | Esperado: ${a.expected} | Encontrado: ${a.observed} | ${esc(a.inspector)}</p>`).join(''):'Nenhuma divergência registrada.'}catch(e){toast(e.message,true)}}
 $('#scan-code').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();scanCellTool()}});
+
+$('#cell-scan-area').addEventListener('click',e=>{if(!e.target.closest('button,input,select'))focusScan();});

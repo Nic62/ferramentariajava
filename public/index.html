@@ -7,6 +7,46 @@
   <title>Central de Ferramentaria | CAOA</title>
   <link rel="icon" href="/logo-caoa.webp">
   <link rel="stylesheet" href="/style.css">
+  <style>
+    /* ===== Modo coletor (Honeywell): tela pequena, luva, gatilho de bipagem ===== */
+    #scan-feedback{border-radius:14px;padding:14px 16px;margin:12px 0;font-size:22px;font-weight:800;line-height:1.25;display:none}
+    #scan-feedback.ok{display:block;background:#0a7a42;color:#fff}
+    #scan-feedback.err{display:block;background:#c0392b;color:#fff}
+    #scan-feedback.wait{display:block;background:#b7791f;color:#fff}
+    #cell-progress-wrap{background:#e6ebf2;border-radius:999px;height:22px;overflow:hidden;margin:10px 0 4px}
+    #cell-progress{background:#0a7a42;height:100%;width:0%;transition:width .25s}
+    #cell-progress-label{font-size:18px;font-weight:700;margin:4px 0 10px}
+    .check-piece{display:flex;gap:16px;align-items:center}
+    .check-piece img{width:150px;height:150px;object-fit:cover;border-radius:14px}
+    .piece-no-photo{width:150px;height:150px;border-radius:14px;background:#e6ebf2;display:flex;align-items:center;justify-content:center;text-align:center;padding:8px}
+    .check-piece h2{font-size:30px;margin:0 0 6px;line-height:1.15}
+    #scan-code{font-size:30px;font-weight:700;padding:16px;width:100%;box-sizing:border-box;border:3px solid #10274b;border-radius:14px}
+    #scan-code:focus{outline:4px solid #2ecc71;outline-offset:2px}
+    .qty-row{display:flex;align-items:stretch;gap:10px;margin:12px 0}
+    .qty-row button{flex:0 0 84px;font-size:34px;font-weight:800;border-radius:14px;border:2px solid #10274b;background:#fff;min-height:72px}
+    .qty-row input{flex:1;font-size:34px;font-weight:800;text-align:center;border-radius:14px;border:3px solid #10274b;min-width:0}
+    .scan-actions{display:grid;grid-template-columns:1fr;gap:10px;margin-top:12px}
+    .scan-actions .btn{min-height:68px;font-size:21px;font-weight:800;border-radius:14px}
+    #cell-select{font-size:22px;padding:16px;width:100%;box-sizing:border-box;border-radius:14px}
+    #btn-start-check{min-height:68px;font-size:21px;font-weight:800;width:100%;border-radius:14px}
+    .collector-tools{display:flex;gap:10px;flex-wrap:wrap;margin-top:10px}
+    .collector-tools .btn{min-height:52px;font-size:16px;border-radius:12px}
+    @media (max-width:820px){
+      .app{display:block}
+      .sidebar{position:sticky;top:0;z-index:20;padding:8px}
+      .sidebar .brand span,.side-user{display:none}
+      #nav{display:flex;overflow-x:auto;gap:6px;padding:6px 0}
+      #nav button{flex:0 0 auto;min-height:52px;font-size:16px;border-radius:12px}
+      .main{padding:10px}
+      .panel{padding:12px}
+      .check-piece{flex-direction:column;align-items:stretch;text-align:center}
+      .check-piece img,.piece-no-photo{width:100%;height:210px}
+      .check-piece h2{font-size:28px}
+      input,select,textarea{font-size:18px}
+      .btn{min-height:52px}
+      .table-wrap{overflow-x:auto}
+    }
+  </style>
 </head>
 <body>
   <section id="login-screen" class="login-screen hidden">
@@ -77,15 +117,32 @@
         <div class="panel">
           <label>Selecione a célula<select id="cell-select"><option value="">Selecione uma célula</option></select></label>
           <div id="cell-tools"></div>
-          <div class="toolbar"><button class="btn primary" onclick="startCellCheck()">Iniciar conferência / bipagem</button></div>
+          <div class="toolbar"><button id="btn-start-check" class="btn primary" onclick="startCellCheck()">▶ Iniciar conferência / bipagem</button></div>
           <div id="cell-scan-area" class="hidden">
-            <h3>Registrar ferramenta</h3>
-            <div class="form-grid">
-              <label>Bipar ferramenta<input id="scan-code" placeholder="Leia o código de barras" autocomplete="off"></label>
+            <div id="cell-progress-wrap"><div id="cell-progress"></div></div>
+            <p id="cell-progress-label"></p>
+            <div id="cell-current-piece"></div>
+            <div id="scan-feedback" role="status" aria-live="assertive"></div>
+            <label style="font-size:19px;font-weight:700">Bipe a ferramenta
+              <input id="scan-code" placeholder="Aponte o coletor e aperte o gatilho" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="done">
+            </label>
+            <label style="font-size:19px;font-weight:700">Quantidade encontrada
+              <span class="qty-row">
+                <button type="button" onclick="stepQty(-1)" aria-label="Diminuir quantidade">−</button>
+                <input id="scan-quantity" type="number" inputmode="numeric" min="0" step="1" value="1">
+                <button type="button" onclick="stepQty(1)" aria-label="Aumentar quantidade">+</button>
+              </span>
+            </label>
+            <p class="muted">Bipou, registrou sozinho. Quantidade 0 = ferramenta faltando. Se a rede cair, o código fica na tela: aperte “Registrar bipagem” de novo, sem bipar outra vez.</p>
+            <div class="scan-actions">
+              <button id="btn-scan" class="btn primary" onclick="scanCellTool()">✔ Registrar bipagem</button>
+              <button class="btn" onclick="closeCellCheck()">Finalizar checklist</button>
             </div>
-            <p class="muted">Cada leitura registra uma unidade. A conferência exibe somente o nome da ferramenta e o resultado.</p>
-            <button class="btn primary" onclick="scanCellTool()">Registrar bipagem</button>
-            <button class="btn" onclick="closeCellCheck()">Finalizar checklist</button>
+            <div class="collector-tools">
+              <button type="button" class="btn" id="btn-keyboard" onclick="toggleCollectorKeyboard()">⌨ Esconder teclado da tela</button>
+              <button type="button" class="btn" onclick="focusScan()">◎ Voltar foco pro bip</button>
+              <button type="button" class="btn" onclick="clearScan()">✕ Limpar código</button>
+            </div>
             <div id="cell-check-result"></div>
           </div>
         </div>

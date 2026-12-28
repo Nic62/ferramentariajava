@@ -28,7 +28,7 @@ CREATE TABLE IF NOT EXISTS users (
   name TEXT NOT NULL,
   login TEXT NOT NULL UNIQUE COLLATE NOCASE,
   password_hash TEXT NOT NULL,
-  role TEXT NOT NULL CHECK (role IN ('admin','operador','consulta','montador')),
+  role TEXT NOT NULL CHECK (role IN ('admin','team_lider','operador','consulta','montador')),
   photo TEXT,
   active INTEGER NOT NULL DEFAULT 1,
   created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
@@ -196,11 +196,19 @@ function requireAuth(req, res, next) {
 }
 function requireRole(...roles) {
   return (req, res, next) => {
-    if (!roles.includes(req.user.role)) return fail(res, 403, 'Seu nível de acesso não permite esta ação.');
+    if (!roles.includes(normalizeRole(req.user.role))) return fail(res, 403, 'Seu nível de acesso não permite esta ação.');
     next();
   };
 }
-const canWrite = requireRole('admin');
+// Team Líder escreve e acompanha como o admin; só gestão de usuários é exclusiva do admin.
+const ROLES = ['admin', 'team_lider', 'operador', 'consulta', 'montador'];
+const normalizeRole = (r) => {
+  const k = String(r || '').trim().toLowerCase().replace(/[\s-]+/g, '_');
+  return { administrador: 'admin', lider: 'team_lider', teamleader: 'team_lider', lider_de_equipe: 'team_lider' }[k] || k;
+};
+const isLeader = (req) => ['admin', 'team_lider'].includes(normalizeRole(req.user?.role));
+const canWrite = requireRole('admin', 'team_lider');
+const leaderOnly = requireRole('admin', 'team_lider');
 const adminOnly = requireRole('admin');
 const intOr = (v, d = 0) => {
   const n = parseInt(v, 10);
@@ -255,7 +263,7 @@ app.get('/uploads/:file', requireAuth, (req, res) => {
 
 // ---------------------------------------------------------------- dashboard
 app.get('/api/dashboard', requireAuth, (req, res) => {
- if(req.user.role!=='admin')return res.json({totals:{items:0,units:0,low:0,zeroed:0},users:0,movementsToday:0,lowItems:[],recent:[],chart:[],byCategory:[]});
+ if(!isLeader(req))return res.json({totals:{items:0,units:0,low:0,zeroed:0},users:0,movementsToday:0,lowItems:[],recent:[],chart:[],byCategory:[]});
   const totals = db.prepare(`
     SELECT COUNT(*) AS items, COALESCE(SUM(quantity),0) AS units,
       SUM(CASE WHEN quantity = 0 THEN 1 ELSE 0 END) AS zeroed,
@@ -301,7 +309,7 @@ app.get('/api/items', requireAuth, (req, res) => {
   const categories = db.prepare(
     "SELECT DISTINCT category FROM items WHERE active = 1 AND category IS NOT NULL AND category <> '' ORDER BY category").all()
     .map((r) => r.category);
-  res.json({ items: items.map(i => { const x=publicItem(i); if(req.user.role!=='admin'){delete x.quantity;delete x.min_stock;delete x.status;} return x; }), categories });
+  res.json({ items: items.map(i => { const x=publicItem(i); if(!isLeader(req)){delete x.quantity;delete x.min_stock;delete x.status;} return x; }), categories });
 });
 
 app.post('/api/items', requireAuth, canWrite, upload.single('photo'), (req, res) => {
@@ -351,7 +359,7 @@ app.put('/api/items/:id', requireAuth, canWrite, upload.single('photo'), (req, r
   }
 });
 
-app.delete('/api/items/:id', requireAuth, adminOnly, (req, res) => {
+app.delete('/api/items/:id', requireAuth, leaderOnly, (req, res) => {
   const item = db.prepare('SELECT * FROM items WHERE id = ?').get(req.params.id);
   if (!item) return fail(res, 404, 'Item não encontrado.');
   // exclusão lógica: preserva o histórico de movimentações
@@ -414,7 +422,7 @@ function movementQuery(query) {
   }
   return { where: where.length ? `WHERE ${where.join(' AND ')}` : '', params };
 }
-app.get('/api/movements', requireAuth, adminOnly, (req, res) => {
+app.get('/api/movements', requireAuth, leaderOnly, (req, res) => {
   const { where, params } = movementQuery(req.query);
   const limit = Math.min(500, Math.max(1, intOr(req.query.limit, 100)));
   const movements = db.prepare(
@@ -424,7 +432,7 @@ app.get('/api/movements', requireAuth, adminOnly, (req, res) => {
     FROM movements m ${where} GROUP BY m.type`).all(...params);
   res.json({ movements, summary });
 });
-app.get('/api/movements.csv', requireAuth, adminOnly, (req, res) => {
+app.get('/api/movements.csv', requireAuth, leaderOnly, (req, res) => {
   const { where, params } = movementQuery(req.query);
   const rows = db.prepare(
     `SELECT m.* FROM movements m ${where} ORDER BY m.id DESC LIMIT 10000`).all(...params);
@@ -451,9 +459,9 @@ app.post('/api/users', requireAuth, adminOnly, upload.single('photo'), (req, res
   const b = req.body || {};
   const name = String(b.name || '').trim();
   const login = String(b.login || '').trim();
-  const role = String(b.role || 'operador');
+  const role = normalizeRole(b.role || 'operador');
   if (!name || !login) { removePhoto(req.file?.filename); return fail(res, 400, 'Informe nome e login.'); }
-  if (!['admin', 'operador', 'consulta', 'montador'].includes(role)) { removePhoto(req.file?.filename); return fail(res, 400, 'Nível de acesso inválido.'); }
+  if (!ROLES.includes(role)) { removePhoto(req.file?.filename); return fail(res, 400, 'Nível de acesso inválido.'); }
   if (!b.password || String(b.password).length < 8) { removePhoto(req.file?.filename); return fail(res, 400, 'A senha precisa ter pelo menos 8 caracteres.'); }
   try {
     const info = db.prepare('INSERT INTO users (name,login,password_hash,role,photo) VALUES (?,?,?,?,?)')
@@ -470,10 +478,10 @@ app.put('/api/users/:id', requireAuth, adminOnly, upload.single('photo'), (req, 
   if (!user) { removePhoto(req.file?.filename); return fail(res, 404, 'Usuário não encontrado.'); }
   const b = req.body || {};
   const name = String(b.name || '').trim();
-  const role = String(b.role || user.role);
+  const role = normalizeRole(b.role || user.role);
   const active = b.active === undefined ? user.active : (b.active === '1' || b.active === 'true' ? 1 : 0);
   if (!name) { removePhoto(req.file?.filename); return fail(res, 400, 'Informe o nome.'); }
-  if (!['admin', 'operador', 'consulta', 'montador'].includes(role)) { removePhoto(req.file?.filename); return fail(res, 400, 'Nível de acesso inválido.'); }
+  if (!ROLES.includes(role)) { removePhoto(req.file?.filename); return fail(res, 400, 'Nível de acesso inválido.'); }
   if (b.password && String(b.password).length < 8) { removePhoto(req.file?.filename); return fail(res, 400, 'A senha precisa ter pelo menos 8 caracteres.'); }
   if (user.id === req.user.id && (role !== 'admin' || !active)) {
     removePhoto(req.file?.filename);
@@ -508,14 +516,14 @@ app.delete('/api/users/:id', requireAuth, adminOnly, (req, res) => {
 });
 
 // ---------------------------------------------------------------- solicitações e atendimento
-const attendantOnly = requireRole('admin');
+const attendantOnly = requireRole('admin','team_lider');
 const validQty = (v) => Number.isSafeInteger(Number(v)) && Number(v) > 0 && Number(v) <= 100000;
 const requestSelect = `SELECT r.*,i.name AS item_name,i.code AS item_code,i.location AS expected_location,
  u.name AS requester_name,a.name AS attendant_name
  FROM requests r JOIN items i ON i.id=r.item_id JOIN users u ON u.id=r.requester_id
  LEFT JOIN users a ON a.id=r.attendant_id`;
 app.get('/api/requests',requireAuth,(req,res)=>{
- const own=req.user.role!=='admin';
+ const own=!isLeader(req);
  const rows=db.prepare(requestSelect+(own?' WHERE r.requester_id=?':'')+' ORDER BY r.id DESC LIMIT 500').all(...(own?[req.user.id]:[]));
  res.json({requests:rows});
 });
@@ -531,7 +539,7 @@ app.post('/api/requests',requireAuth,(req,res)=>{
 app.post('/api/requests/:id/cancel',requireAuth,(req,res)=>{
  const r=db.prepare('SELECT * FROM requests WHERE id=?').get(intOr(req.params.id));
  if(!r)return fail(res,404,'Solicitação não encontrada.');
- if(r.requester_id!==req.user.id && req.user.role!=='admin')return fail(res,403,'Sem permissão.');
+ if(r.requester_id!==req.user.id && !isLeader(req))return fail(res,403,'Sem permissão.');
  if(r.status!=='pendente')return fail(res,409,'Só é possível cancelar solicitações pendentes.');
  db.prepare("UPDATE requests SET status='cancelada' WHERE id=?").run(r.id);
  res.json({ok:true});
@@ -565,7 +573,7 @@ app.post('/api/requests/:id/action',requireAuth,attendantOnly,(req,res)=>{
  }catch(e){try{db.exec('ROLLBACK')}catch{}throw e;}
 });
 // ---------------------------------------------------------------- checklist de localização
-app.get('/api/checklists',requireAuth,adminOnly,(req,res)=>{
+app.get('/api/checklists',requireAuth,leaderOnly,(req,res)=>{
  const runs=db.prepare(`SELECT c.*,u.name AS inspector_name,
  (SELECT COUNT(*) FROM checklist_entries e WHERE e.run_id=c.id) AS checked,
  (SELECT COUNT(*) FROM checklist_entries e WHERE e.run_id=c.id AND e.result NOT IN ('conforme','nao_verificada')) AS divergent
@@ -576,8 +584,8 @@ app.post('/api/checklists',requireAuth,attendantOnly,(req,res)=>{
  const info=db.prepare('INSERT INTO checklist_runs(inspector_id) VALUES(?)').run(req.user.id);
  res.status(201).json({id:Number(info.lastInsertRowid)});
 });
-app.get('/api/checklists/:id',requireAuth,adminOnly,(req,res)=>{
- const run=db.prepare('SELECT * FROM checklist_runs WHERE id=?').get(intOr(req.params.id));
+app.get('/api/checklists/:id',requireAuth,leaderOnly,(req,res)=>{
+ const run=db.prepare('SELECT c.*,u.name AS inspector_name FROM checklist_runs c JOIN users u ON u.id=c.inspector_id WHERE c.id=?').get(intOr(req.params.id));
  if(!run)return fail(res,404,'Checklist não encontrado.');
  const items=db.prepare(`SELECT i.id,i.code,i.name,i.location,i.quantity,
  COALESCE((SELECT SUM(r.quantity) FROM requests r WHERE r.item_id=i.id AND r.status='entregue'),0) AS on_loan,
@@ -610,7 +618,7 @@ db.exec(`CREATE TABLE IF NOT EXISTS external_loans(
  location TEXT, note TEXT, active INTEGER NOT NULL DEFAULT 1,
  created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
 );`);
-app.get('/api/external-loans',requireAuth,adminOnly,(req,res)=>{
+app.get('/api/external-loans',requireAuth,leaderOnly,(req,res)=>{
  const loans=db.prepare(`SELECT e.*,i.name AS item_name,i.code AS item_code,i.quantity AS available
  FROM external_loans e JOIN items i ON i.id=e.item_id ORDER BY e.id DESC`).all();
  const alerts=db.prepare(`SELECT i.id,i.name,i.code,i.quantity AS available,
@@ -620,18 +628,24 @@ app.get('/api/external-loans',requireAuth,adminOnly,(req,res)=>{
  const pending=db.prepare(`SELECT r.id,i.name,r.quantity,i.quantity AS available FROM requests r JOIN items i ON i.id=r.item_id WHERE r.status IN ('pendente','aceita') AND r.quantity>i.quantity`).all();
  res.json({loans,alerts,pending});
 });
-app.post('/api/external-loans',requireAuth,adminOnly,(req,res)=>{
+app.post('/api/external-loans',requireAuth,leaderOnly,(req,res)=>{
  const b=req.body||{};const item=db.prepare('SELECT id FROM items WHERE id=? AND active=1').get(intOr(b.item_id));
  if(!item)return fail(res,404,'Ferramenta não encontrada.');
  if(!validQty(b.quantity)||!String(b.borrower||'').trim())return fail(res,400,'Informe responsável e quantidade.');
  const info=db.prepare('INSERT INTO external_loans(item_id,borrower,quantity,location,note) VALUES(?,?,?,?,?)').run(item.id,String(b.borrower).slice(0,100),Number(b.quantity),String(b.location||'').slice(0,120),String(b.note||'').slice(0,500));
  res.status(201).json({id:Number(info.lastInsertRowid)});
 });
-app.post('/api/external-loans/:id/return',requireAuth,adminOnly,(req,res)=>{
+app.post('/api/external-loans/:id/return',requireAuth,leaderOnly,(req,res)=>{
  const info=db.prepare('UPDATE external_loans SET active=0 WHERE id=? AND active=1').run(intOr(req.params.id));
  if(!info.changes)return fail(res,409,'Registro inexistente ou já encerrado.');res.json({ok:true});
 });
 app.get('/health', (_req,res)=>res.status(200).send('ok'));
+// Backup do banco inteiro (só admin): baixe antes de qualquer deploy.
+app.get('/api/backup', requireAuth, adminOnly, (_req, res) => {
+  try { db.exec('PRAGMA wal_checkpoint(TRUNCATE)'); } catch {}
+  res.download(path.join(DATA_DIR, 'controle.db'), `controle-backup-${new Date().toISOString().slice(0,10)}.db`);
+});
+console.log('Banco de dados em:', path.join(DATA_DIR, 'controle.db'));
 // ---------------------------------------------------------------- estáticos/erros
 
 // Checklist por celula: configuracao admin, leitura por montador e alertas persistentes.
@@ -643,25 +657,32 @@ CREATE TABLE IF NOT EXISTS cell_scans(check_id INTEGER NOT NULL REFERENCES cell_
 `);
 // Migra bancos antigos sem apagar usuarios, senhas ou historico.
 const oldUserSchema=db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='users'").get()?.sql||'';
-if (!oldUserSchema.includes("'montador'")) {
+if (!oldUserSchema.includes("'team_lider'")) {
  db.exec(`PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE;
  CREATE TABLE users_new (
  id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL,
  login TEXT NOT NULL UNIQUE COLLATE NOCASE, password_hash TEXT NOT NULL,
- role TEXT NOT NULL CHECK(role IN ('admin','operador','consulta','montador')),
+ role TEXT NOT NULL CHECK(role IN ('admin','team_lider','operador','consulta','montador')),
  photo TEXT, active INTEGER NOT NULL DEFAULT 1,
  created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')));
  INSERT INTO users_new(id,name,login,password_hash,role,photo,active,created_at)
- SELECT id,name,login,password_hash,role,photo,active,created_at FROM users;
+ SELECT id,name,login,password_hash,
+ CASE lower(trim(replace(role,' ','_')))
+  WHEN 'administrador' THEN 'admin'
+  WHEN 'lider' THEN 'team_lider'
+  WHEN 'teamleader' THEN 'team_lider'
+  WHEN 'lider_de_equipe' THEN 'team_lider'
+  ELSE lower(trim(replace(role,' ','_'))) END,
+ photo,active,created_at FROM users;
  DROP TABLE users;
  ALTER TABLE users_new RENAME TO users;
  COMMIT; PRAGMA foreign_keys=ON;`);
  const issues=db.prepare('PRAGMA foreign_key_check').all();
  if(issues.length)throw new Error('Falha na integridade da migracao de usuarios.');
 }
-const cellAccess=requireRole('admin','montador','consulta');
+const cellAccess=requireRole('admin','team_lider','montador','consulta');
 // Histórico de checklists por célula: administradores veem todos; demais usuários, apenas os próprios.
-app.get('/api/cell-checks',requireAuth,adminOnly,(req,res)=>{
+app.get('/api/cell-checks',requireAuth,leaderOnly,(req,res)=>{
  const ownOnly='';
  const args=[];
  const history=db.prepare(`
@@ -680,7 +701,7 @@ app.get('/api/cells',requireAuth,cellAccess,(req,res)=>{
  const cells=db.prepare('SELECT id,name FROM cells WHERE active=1 ORDER BY name').all();
  res.json({cells});
 });
-app.post('/api/cells',requireAuth,adminOnly,(req,res)=>{
+app.post('/api/cells',requireAuth,leaderOnly,(req,res)=>{
  const name=String(req.body.name||'').trim().slice(0,100);
  if(!name)return fail(res,400,'Informe o nome da celula.');
  try{res.json({id:Number(db.prepare('INSERT INTO cells(name) VALUES(?)').run(name).lastInsertRowid)});}catch{return fail(res,409,'Celula ja cadastrada.');}
@@ -693,7 +714,7 @@ app.get('/api/cells/:id/tools',requireAuth,cellAccess,(req,res)=>{
   : db.prepare('SELECT i.id,i.name,i.code,t.expected FROM cell_tools t JOIN items i ON i.id=t.item_id WHERE t.cell_id=? ORDER BY i.name').all(cell.id);
  res.json({cell,tools});
 });
-app.post('/api/cells/:id/tools',requireAuth,adminOnly,(req,res)=>{
+app.post('/api/cells/:id/tools',requireAuth,leaderOnly,(req,res)=>{
  const cell=db.prepare('SELECT id FROM cells WHERE id=? AND active=1').get(intOr(req.params.id));
  const item=db.prepare('SELECT id FROM items WHERE code=? COLLATE NOCASE AND active=1').get(String(req.body.code||'').trim());
  const expected=Number(req.body.expected);
@@ -701,7 +722,7 @@ app.post('/api/cells/:id/tools',requireAuth,adminOnly,(req,res)=>{
  db.prepare('INSERT INTO cell_tools(cell_id,item_id,expected) VALUES(?,?,?) ON CONFLICT(cell_id,item_id) DO UPDATE SET expected=excluded.expected').run(cell.id,item.id,expected);
  res.json({ok:true});
 });
-app.delete('/api/cells/:id/tools/:item',requireAuth,adminOnly,(req,res)=>{
+app.delete('/api/cells/:id/tools/:item',requireAuth,leaderOnly,(req,res)=>{
  db.prepare('DELETE FROM cell_tools WHERE cell_id=? AND item_id=?').run(intOr(req.params.id),intOr(req.params.item));res.json({ok:true});
 });
 app.post('/api/cell-checks',requireAuth,cellAccess,(req,res)=>{
@@ -711,14 +732,15 @@ app.post('/api/cell-checks',requireAuth,cellAccess,(req,res)=>{
  const run=db.prepare('INSERT INTO cell_checks(cell_id,user_id) VALUES(?,?)').run(id,req.user.id);
  res.json({id:Number(run.lastInsertRowid)});
 });
-function checkOwned(req,res){const run=db.prepare('SELECT * FROM cell_checks WHERE id=?').get(intOr(req.params.id));if(!run){fail(res,404,'Checklist nao encontrado.');return null;}if(req.user.role!=='admin'&&run.user_id!==req.user.id){fail(res,403,'Checklist de outro colaborador.');return null;}return run;}
-app.get('/api/cell-checks/:id',requireAuth,adminOnly,(req,res)=>{
+function checkOwned(req,res){const run=db.prepare('SELECT * FROM cell_checks WHERE id=?').get(intOr(req.params.id));if(!run){fail(res,404,'Checklist nao encontrado.');return null;}if(!isLeader(req)&&run.user_id!==req.user.id){fail(res,403,'Checklist de outro colaborador.');return null;}return run;}
+app.get('/api/cell-checks/:id',requireAuth,leaderOnly,(req,res)=>{
  const run=checkOwned(req,res);if(!run)return;
  const tools=db.prepare(`SELECT i.id,i.name,i.code,t.expected,s.observed FROM cell_tools t JOIN items i ON i.id=t.item_id LEFT JOIN cell_scans s ON s.item_id=i.id AND s.check_id=? WHERE t.cell_id=? ORDER BY i.name`).all(run.id,run.cell_id);
  const extra=db.prepare(`SELECT i.id,i.name,i.code,0 AS expected,s.observed FROM cell_scans s JOIN items i ON i.id=s.item_id WHERE s.check_id=? AND NOT EXISTS(SELECT 1 FROM cell_tools t WHERE t.cell_id=? AND t.item_id=s.item_id)`).all(run.id,run.cell_id);
- res.json({run,tools:[...tools,...extra]});
+ const who=db.prepare('SELECT u.name AS inspector,c.name AS cell FROM cell_checks r JOIN users u ON u.id=r.user_id JOIN cells c ON c.id=r.cell_id WHERE r.id=?').get(run.id);
+ res.json({run:{...run,...who},tools:[...tools,...extra]});
 });
-app.get('/api/cell-checks/:id/current',requireAuth,requireRole('montador'),(req,res)=>{
+app.get('/api/cell-checks/:id/current',requireAuth,cellAccess,(req,res)=>{
  const run=checkOwned(req,res);if(!run)return;
  const total=db.prepare('SELECT COUNT(*) AS n FROM cell_tools WHERE cell_id=?').get(run.cell_id).n;
  const completed=db.prepare('SELECT COUNT(*) AS n FROM cell_scans WHERE check_id=?').get(run.id).n;
@@ -736,19 +758,18 @@ app.post('/api/cell-checks/:id/scan',requireAuth,cellAccess,(req,res)=>{
  const current=db.prepare(`SELECT i.id,i.code,t.expected FROM cell_tools t JOIN items i ON i.id=t.item_id
   LEFT JOIN cell_scans s ON s.check_id=? AND s.item_id=i.id WHERE t.cell_id=? AND s.item_id IS NULL ORDER BY i.name LIMIT 1`).get(run.id,run.cell_id);
  if(!current)return fail(res,409,'Todas as peças desta célula já foram conferidas.');
- if(current.code.toLowerCase()!==code.toLowerCase())return fail(res,409,'Código divergente. Confira a etiqueta da peça exibida e tente novamente.');
+ if(String(current.code||'').toLowerCase()!==code.toLowerCase())return fail(res,409,'Código divergente. Confira a etiqueta da peça exibida e tente novamente.');
  db.prepare('INSERT INTO cell_scans(check_id,item_id,observed) VALUES(?,?,?)').run(run.id,current.id,quantity);
  const divergence=quantity===current.expected?null:`Quantidade divergente: foi informado ${quantity}.`;
  res.json({ok:true,divergence});
 });
 app.post('/api/cell-checks/:id/close',requireAuth,cellAccess,(req,res)=>{
  const run=checkOwned(req,res);if(!run)return;
- const pending=db.prepare('SELECT COUNT(*) AS n FROM cell_tools t LEFT JOIN cell_scans s ON s.check_id=? AND s.item_id=t.item_id WHERE t.cell_id=? AND s.item_id IS NULL').get(run.id,run.cell_id).n;
- if(pending>0)return fail(res,409,`Ainda existem ${pending} peça(s) para conferir.`);
+ // Pendentes ao finalizar entram como divergência no histórico/alertas.
  db.prepare('UPDATE cell_checks SET closed_at=CURRENT_TIMESTAMP WHERE id=? AND closed_at IS NULL').run(run.id);
  res.json({ok:true});
 });
-app.get('/api/cell-alerts',requireAuth,adminOnly,(req,res)=>{
+app.get('/api/cell-alerts',requireAuth,leaderOnly,(req,res)=>{
  const rows=db.prepare(`SELECT r.id,c.name AS cell,u.name AS inspector,r.closed_at,i.name AS tool,i.code,t.expected,COALESCE(s.observed,0) AS observed FROM cell_checks r JOIN cells c ON c.id=r.cell_id JOIN users u ON u.id=r.user_id JOIN cell_tools t ON t.cell_id=r.cell_id JOIN items i ON i.id=t.item_id LEFT JOIN cell_scans s ON s.check_id=r.id AND s.item_id=t.item_id WHERE r.closed_at IS NOT NULL AND COALESCE(s.observed,0)<>t.expected ORDER BY r.id DESC LIMIT 200`).all();
  const extras=db.prepare(`SELECT r.id,c.name AS cell,u.name AS inspector,r.closed_at,i.name AS tool,i.code,0 AS expected,s.observed FROM cell_checks r JOIN cells c ON c.id=r.cell_id JOIN users u ON u.id=r.user_id JOIN cell_scans s ON s.check_id=r.id JOIN items i ON i.id=s.item_id WHERE r.closed_at IS NOT NULL AND NOT EXISTS(SELECT 1 FROM cell_tools t WHERE t.cell_id=r.cell_id AND t.item_id=s.item_id) ORDER BY r.id DESC LIMIT 100`).all();
  res.json({alerts:[...rows,...extras]});
